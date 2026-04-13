@@ -1,0 +1,302 @@
+---
+title: "Gmail plugin: read, send, and organize email"
+description: "Connect your agent to Gmail via OAuth 2.0. Read and send messages, manage labels and drafts, query threads, and receive real-time push notifications."
+---
+
+The Gmail plugin gives your agent or app full access to a Gmail inbox. You can list and search messages, send email, modify labels, manage drafts, work with conversation threads, and receive real-time notifications when mail arrives — all through Gmail's API with OAuth 2.0 handled by Corsair.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/gmail
+```
+```bash pnpm
+pnpm add @corsair-dev/gmail
+```
+```bash yarn
+yarn add @corsair-dev/gmail
+```
+</CodeGroup>
+
+## Configuration
+
+Gmail uses OAuth 2.0 exclusively. Register the plugin in `createCorsair()`:
+
+```typescript title="corsair.ts"
+import { createCorsair } from 'corsair';
+import { gmail } from '@corsair-dev/gmail';
+
+export const corsair = createCorsair({
+  plugins: [gmail({ authType: 'oauth_2' })],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+The plugin accepts these options:
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'oauth_2'` | Auth method (default: `'oauth_2'`) |
+| `credentials` | `object` | `clientId`, `clientSecret`, `accessToken`, `refreshToken` |
+| `hooks` | `object` | Logic that runs before/after API calls |
+| `webhookHooks` | `object` | Logic that runs before/after webhook events |
+
+## Credentials
+
+<Steps>
+  <Step title="Create a Google Cloud project">
+    Go to the [Google Cloud Console](https://console.cloud.google.com/), create a new project, and select it.
+  </Step>
+  <Step title="Enable the Gmail API">
+    Navigate to **APIs & Services → Library**, search for **Gmail API**, and click **Enable**.
+  </Step>
+  <Step title="Create OAuth 2.0 credentials">
+    Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**. Configure the consent screen if prompted, and add the scopes:
+    - `https://www.googleapis.com/auth/gmail.readonly`
+    - `https://www.googleapis.com/auth/gmail.send`
+    - `https://www.googleapis.com/auth/gmail.modify`
+    - `https://www.googleapis.com/auth/gmail.compose`
+
+    Select **Web application**, add your redirect URI (e.g., `https://yourapp.com/auth/gmail/callback`), and click **Create**.
+  </Step>
+  <Step title="Store credentials and authorize">
+    ```bash
+    pnpm corsair setup --gmail client_id=your-client-id client_secret=your-client-secret
+    pnpm corsair auth --plugin=gmail
+    ```
+
+    The CLI prints an authorization URL. Open it in a browser. Once you approve, the access and refresh tokens are saved automatically.
+  </Step>
+</Steps>
+
+<Warning>
+Gmail's OAuth consent screen must be verified by Google before external users can authorize. During development, add test users under the consent screen configuration.
+</Warning>
+
+## API reference
+
+### Messages
+
+**List messages**
+
+```typescript
+const messages = await corsair.gmail.api.messages.list({
+  maxResults: 10,
+  q: 'from:example@gmail.com is:unread',
+});
+```
+
+**Get a message**
+
+```typescript
+const message = await corsair.gmail.api.messages.get({
+  id: 'message-id',
+  format: 'full',
+});
+```
+
+**Send a message**
+
+Gmail's send endpoint requires a base64-encoded RFC 2822 email:
+
+```typescript
+const raw = Buffer.from(
+  'To: recipient@example.com\r\n' +
+  'Subject: Hello from Corsair\r\n' +
+  'Content-Type: text/plain; charset=utf-8\r\n\r\n' +
+  'Email body here.'
+).toString('base64url');
+
+await corsair.gmail.api.messages.send({ raw });
+```
+
+**Modify labels**
+
+```typescript
+await corsair.gmail.api.messages.modify({
+  id: 'message-id',
+  addLabelIds: ['INBOX'],
+  removeLabelIds: ['UNREAD'],
+});
+```
+
+**Move to trash**
+
+```typescript
+await corsair.gmail.api.messages.trash({ id: 'message-id' });
+```
+
+### Labels
+
+**List labels**
+
+```typescript
+const labels = await corsair.gmail.api.labels.list({});
+```
+
+**Create a label**
+
+```typescript
+const label = await corsair.gmail.api.labels.create({
+  label: {
+    name: 'Needs Review',
+    messageListVisibility: 'show',
+    labelListVisibility: 'labelShow',
+  },
+});
+```
+
+### Drafts
+
+**Create a draft**
+
+```typescript
+const draft = await corsair.gmail.api.drafts.create({
+  draft: {
+    message: { raw: base64EncodedEmail },
+  },
+});
+```
+
+**Send a draft**
+
+```typescript
+await corsair.gmail.api.drafts.send({ id: 'draft-id' });
+```
+
+### Threads
+
+**List threads**
+
+```typescript
+const threads = await corsair.gmail.api.threads.list({
+  maxResults: 10,
+  q: 'from:example@gmail.com',
+});
+```
+
+**Get a thread**
+
+```typescript
+const thread = await corsair.gmail.api.threads.get({
+  id: 'thread-id',
+  format: 'full',
+});
+```
+
+**Modify thread labels**
+
+```typescript
+await corsair.gmail.api.threads.modify({
+  id: 'thread-id',
+  addLabelIds: ['INBOX'],
+  removeLabelIds: ['UNREAD'],
+});
+```
+
+### User profile
+
+```typescript
+const profile = await corsair.gmail.api.users.getProfile({});
+// Returns: emailAddress, messagesTotal, threadsTotal, historyId
+```
+
+## Database
+
+Corsair syncs Gmail data to your local database automatically.
+
+**Synced entities:** `messages`, `labels`, `drafts`, `threads`
+
+```typescript
+// Find messages from a specific sender
+const messages = await corsair.gmail.db.messages.search({
+  data: { from: 'alice@example.com' },
+});
+
+// Find messages by subject
+const bySubject = await corsair.gmail.db.messages.search({
+  data: { subject: 'Invoice' },
+});
+
+// Find inbox messages
+const inboxMessages = await corsair.gmail.db.messages.search({
+  data: { labelIds: ['INBOX'] },
+});
+
+// Find user-created labels
+const userLabels = await corsair.gmail.db.labels.search({
+  data: { type: 'user' },
+});
+```
+
+## Webhooks
+
+Gmail sends push notifications via Google Pub/Sub when new mail arrives or labels change.
+
+**Set up your webhook endpoint:**
+
+```typescript title="app/api/webhook/route.ts"
+import { processWebhook } from 'corsair';
+import { corsair } from '@/server/corsair';
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+**Configure a Pub/Sub push subscription** pointing to `https://your-domain.com/api/webhook`, then set up Gmail Watch to forward notifications to your Pub/Sub topic.
+
+**Handle email events:**
+
+```typescript title="corsair.ts"
+gmail({
+  webhookHooks: {
+    messageChanged: {
+      after: async (ctx, result) => {
+        if (result.data?.type === 'messageReceived') {
+          await processNewEmail(result.data.message);
+        }
+
+        if (result.data?.type === 'messageLabelChanged') {
+          console.log('Labels changed on a message');
+        }
+
+        if (result.data?.type === 'messageDeleted') {
+          console.log('A message was deleted');
+        }
+      },
+    },
+  },
+})
+```
+
+The `messageChanged` event covers three cases, distinguished by `result.data.type`:
+
+| Type | When it fires |
+|------|--------------|
+| `messageReceived` | New email arrives |
+| `messageLabelChanged` | Labels added or removed |
+| `messageDeleted` | Message permanently deleted |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Core concepts: auth" icon="key" href="/concepts/auth">
+    How Corsair manages OAuth tokens and refresh.
+  </Card>
+  <Card title="Core concepts: webhooks" icon="webhook" href="/concepts/webhooks">
+    How Pub/Sub push notifications work with Corsair.
+  </Card>
+  <Card title="Core concepts: database" icon="database" href="/concepts/database">
+    Querying synced messages, labels, and threads.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Connect multiple Gmail accounts in one app.
+  </Card>
+</CardGroup>

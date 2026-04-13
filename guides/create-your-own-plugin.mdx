@@ -1,0 +1,218 @@
+---
+title: "Create a custom Corsair plugin"
+description: "Fork the Corsair repo, run the plugin generator to scaffold the full directory structure, implement endpoints, and test in the built-in sandbox."
+---
+
+Corsair ships with a plugin generator that scaffolds the full directory structure, wires up TypeScript types, and registers your new plugin in the monorepo. From there, you implement the API calls yourself — or hand off to an AI coding agent like Claude Code to do the heavy lifting.
+
+This guide walks through building a custom plugin from scratch, using Stripe as the example.
+
+<Steps>
+
+<Step title="Fork or clone the Corsair repo">
+
+Plugins live inside the Corsair monorepo alongside the core library. Start by cloning it locally:
+
+```bash
+git clone https://github.com/corsair-dev/corsair.git
+cd corsair
+pnpm install
+```
+
+</Step>
+
+<Step title="Run the plugin generator">
+
+Pass your plugin name in **PascalCase** — for example `Stripe`, `GoogleCalendar`, or `HubSpot`:
+
+```bash
+pnpm run generate:plugin <PluginName>
+```
+
+For example, to create a Stripe plugin:
+
+```bash
+pnpm run generate:plugin Stripe
+```
+
+The generator creates `packages/stripe/` with the full plugin structure:
+
+```
+packages/stripe/
+├── index.ts
+├── client.ts
+├── error-handlers.ts
+├── package.json
+├── tsconfig.json
+├── tsup.config.ts
+├── endpoints/
+│   ├── index.ts
+│   ├── types.ts
+│   └── example.ts
+├── webhooks/
+│   ├── index.ts
+│   ├── types.ts
+│   └── example.ts
+└── schema/
+    ├── index.ts
+    └── database.ts
+```
+
+It also automatically registers your plugin in `packages/corsair/core/constants.ts` — you don't need to touch that file manually.
+
+</Step>
+
+<Step title="Choose your auth type">
+
+Open `packages/<yourplugin>/index.ts` and update the auth type to match the API you're integrating with.
+
+For most REST APIs that use a static token or API key:
+
+```ts
+authType?: PickAuth<'api_key'>;
+```
+
+For services that use OAuth 2.0 (Google, GitHub, etc.):
+
+```ts
+authType?: PickAuth<'oauth_2'>;
+```
+
+Also update the `defaultAuthType` constant and `authConfig` to match:
+
+```ts
+const defaultAuthType: AuthTypes = 'api_key'; // or 'oauth_2'
+
+export const stripeAuthConfig = {
+    api_key: {
+        account: ['one'] as const,
+    },
+} as const satisfies PluginAuthConfig;
+```
+
+<Note>
+Look at `packages/github/` (OAuth 2.0) and `packages/resend/` (API key) for concrete examples of each auth type at different complexity levels.
+</Note>
+
+</Step>
+
+<Step title="Implement endpoints with Claude Code">
+
+Point Claude Code at the API documentation for your integration and let it fill in the implementation. Open Claude Code in the repo root and use a prompt like this:
+
+```text
+I've generated a Corsair plugin scaffold at packages/stripe/.
+Please implement it using the Stripe API docs at https://docs.stripe.com/api.
+
+- Update client.ts with the correct base URL and auth headers (Bearer token)
+- Replace the example endpoint with real Stripe endpoints (e.g. list customers, get invoice)
+- Update the schema/database.ts with relevant entity shapes
+- Remove the example webhook and add real Stripe webhook event types
+```
+
+Claude Code can read the scaffold, study the patterns from existing plugins like `packages/github/`, and produce a working starting point that you can iterate on.
+
+If you prefer to implement manually:
+- Auth headers go in `client.ts` inside the `HEADERS` config object. Most APIs use `Authorization: Bearer <key>` or `Authorization: <key>`.
+- Webhook signature verification logic goes in `webhooks/types.ts` — look for the `TODO` comment and replace it with the HMAC logic for your provider.
+- Define Zod schemas for any data you want to cache locally in `schema/database.ts`. Leave `entities: {}` empty if you only need live API calls.
+
+</Step>
+
+<Step title="Typecheck and build">
+
+From inside your plugin package, run the typechecker and build:
+
+```bash
+cd packages/stripe
+pnpm typecheck
+pnpm build
+```
+
+Fix any type errors before moving on. Once the build succeeds, you can register the plugin in your application the same way as any other Corsair plugin:
+
+```ts title="src/server/corsair.ts"
+import { stripe } from '@corsair-dev/stripe';
+
+export const corsair = createCorsair({
+    plugins: [stripe({ key: process.env.STRIPE_API_KEY })],
+    database: db,
+    kek: process.env.CORSAIR_KEK!,
+});
+```
+
+</Step>
+
+<Step title="Test in the demo sandbox">
+
+The repo includes a ready-made testing sandbox at `demo/testing/`. Add your plugin there to run scripts against it without setting up a separate project.
+
+**Add your plugin as a workspace dependency:**
+
+```json title="demo/testing/package.json"
+{
+  "dependencies": {
+    "@corsair-dev/stripe": "workspace:*"
+  }
+}
+```
+
+Then run `pnpm install` from the repo root to link it.
+
+**Register your plugin in the test Corsair instance:**
+
+```ts title="demo/testing/src/server/corsair.ts"
+import { stripe } from '@corsair-dev/stripe';
+
+export const corsair = createCorsair({
+    plugins: [
+        // ... existing plugins
+        stripe({ key: process.env.STRIPE_API_KEY }),
+    ],
+    database: sqlite,
+    kek: process.env.CORSAIR_KEK!,
+});
+```
+
+**Write a test script:**
+
+```ts title="demo/testing/src/scripts/test-script.ts"
+import { corsair } from '@/server/corsair';
+import 'dotenv/config';
+
+const main = async () => {
+    const customer = await corsair.stripe.api.customers.get({ id: 'cus_123' });
+    console.log(customer);
+};
+
+main();
+```
+
+**Run the script:**
+
+```bash
+cd demo/testing
+pnpm run test
+```
+
+<Note>
+In a separate terminal, run the build watcher in your plugin package so changes are picked up immediately:
+
+```bash
+cd packages/stripe
+pnpm run build --watch
+```
+
+Without this, the test sandbox runs stale compiled output and your changes won't be reflected.
+</Note>
+
+</Step>
+
+</Steps>
+
+## Tips
+
+- **Reference existing plugins.** `packages/github/` and `packages/resend/` are good examples at different complexity levels.
+- **Auth headers** go in `client.ts` inside the `HEADERS` config object. Most APIs use `Authorization: Bearer <key>` or `Authorization: <key>`.
+- **Webhook signature verification** — update the `TODO` in `webhooks/types.ts` with the HMAC logic for your provider.
+- **Database entities** — define Zod schemas in `schema/database.ts` for any data you want to cache locally. Leave `entities: {}` empty if you only need live API calls and don't need persistence.

@@ -1,0 +1,195 @@
+---
+title: "Zoom plugin: create meetings, recordings, and webinars"
+description: "Connect your AI agent to Zoom to schedule meetings, retrieve cloud recordings, manage webinars, and pull usage reports via OAuth 2.0."
+---
+
+The Zoom plugin lets your application create and manage Zoom meetings, retrieve cloud recording links, list webinars, and access usage reports through OAuth 2.0. Meeting and recording metadata is cached locally so you can query it without making live API calls on every request.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/zoom
+```
+```bash pnpm
+pnpm install @corsair-dev/zoom
+```
+```bash yarn
+yarn add @corsair-dev/zoom
+```
+</CodeGroup>
+
+## Configuration
+
+Add the Zoom plugin to your `createCorsair()` call:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { zoom } from "@corsair-dev/zoom";
+
+export const corsair = createCorsair({
+  plugins: [
+    zoom({
+      webhookSecret: process.env.ZOOM_WEBHOOK_SECRET,
+    }),
+  ],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'oauth_2'` | Authentication method (defaults to `'oauth_2'`) |
+| `key` | `string` | OAuth token. Uses stored credentials if omitted. |
+| `webhookSecret` | `string` | Webhook secret token for request verification |
+| `hooks` | `object` | Lifecycle hooks to run before or after API calls |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handling logic |
+
+## Credentials
+
+The Zoom plugin uses OAuth 2.0. You need a Zoom OAuth app from the Zoom Marketplace.
+
+<Steps>
+  <Step title="Create a Zoom app">
+    Log in to the [Zoom Marketplace](https://marketplace.zoom.us) and click **Develop** → **Build App**. Choose **OAuth** as the app type, fill in the app name, and click **Create**.
+  </Step>
+  <Step title="Configure OAuth settings">
+    In your app settings, go to **OAuth** and add a redirect URL (e.g., `http://localhost:3456/callback`). Copy your **Client ID** and **Client Secret**.
+  </Step>
+  <Step title="Store your credentials">
+    ```bash
+    pnpm corsair setup --zoom client_id=your-client-id client_secret=your-client-secret
+    ```
+  </Step>
+  <Step title="Authorize">
+    ```bash
+    pnpm corsair auth --plugin=zoom
+    ```
+    A browser window opens to complete the OAuth flow. Tokens are saved automatically.
+  </Step>
+  <Step title="(Optional) Set up webhooks">
+    In your Zoom app, go to **Feature** → **Event Subscriptions**, add a subscription, and configure your endpoint URL. Copy the **Secret Token**:
+    ```bash
+    pnpm corsair setup --zoom webhook_signature=your-secret-token
+    ```
+  </Step>
+</Steps>
+
+## API Reference
+
+**`meetings.create`** — Create a Zoom meeting.
+
+```ts
+const meeting = await corsair.zoom.api.meetings.create({
+  topic: "Team Sync",
+  type: 2,                              // 2 = scheduled meeting
+  start_time: "2024-01-15T10:00:00Z",
+  duration: 60,                         // minutes
+});
+```
+
+**`meetings.list`** — List meetings for the authenticated user.
+
+```ts
+const meetings = await corsair.zoom.api.meetings.list({});
+```
+
+**`recordings.getMeeting`** — Get cloud recordings for a meeting.
+
+```ts
+const recordings = await corsair.zoom.api.recordings.getMeeting({
+  meetingId: "meeting-id",
+});
+```
+
+**`webinars.list`** — List webinars for the authenticated user.
+
+```ts
+const webinars = await corsair.zoom.api.webinars.list({});
+```
+
+**`reports.dailyUsage`** — Get a daily usage report for a given month.
+
+```ts
+const report = await corsair.zoom.api.reports.dailyUsage({
+  year: 2024,
+  month: 1,
+});
+```
+
+## Database
+
+The Zoom plugin caches meeting and recording metadata locally for fast queries.
+
+**Synced entities:** `meetings`, `recordings`
+
+### Meetings schema
+
+```ts
+{
+  id?: number;
+  uuid?: string;
+  host_id?: string;
+  topic?: string;
+  type?: number;
+  status?: string;
+  start_time?: string;
+  duration?: number;        // minutes
+  timezone?: string;
+  agenda?: string;
+  created_at?: string;
+  join_url?: string;
+}
+```
+
+### Recordings schema
+
+```ts
+{
+  id: string;
+  meeting_id?: string;
+  topic?: string;
+  start_time?: string;
+  duration?: number;
+  total_size?: number;
+  recording_count?: number;
+}
+```
+
+### Querying cached data
+
+```ts
+// Filter meetings by status
+const scheduled = await corsair.zoom.db.meetings.search({
+  data: { status: "waiting" },
+});
+
+// Get meetings for a specific host
+const myMeetings = await corsair.zoom.db.meetings.search({
+  data: { host_id: "host-user-id" },
+});
+
+// List all recordings
+const recordings = await corsair.zoom.db.recordings.search({ data: {} });
+
+// Multi-tenant query
+const tenant = corsair.withTenant("user-123");
+const tenantMeetings = await tenant.zoom.db.meetings.search({ data: {} });
+```
+
+<CardGroup cols={2}>
+  <Card title="Authentication concepts" icon="key" href="/concepts/auth">
+    Learn how Corsair manages OAuth tokens across tenants.
+  </Card>
+  <Card title="Database concepts" icon="database" href="/concepts/database">
+    Understand synced entities and local querying patterns.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Isolate credentials and data per user with withTenant().
+  </Card>
+  <Card title="Hooks concepts" icon="code" href="/concepts/hooks">
+    Add before/after logic to any API call with hooks.
+  </Card>
+</CardGroup>

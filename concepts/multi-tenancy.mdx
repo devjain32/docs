@@ -1,0 +1,133 @@
+---
+title: "Multi-Tenancy: Per-User Credentials and Data Scoping"
+description: "Enable multiTenancy: true to give every user of your app their own credentials, isolated data, and scoped API calls — enforced at the type level."
+---
+
+Multi-tenancy means each user of your application connects their own accounts. User A connects their GitHub. User B connects theirs. They never see each other's data, and their credentials are stored and encrypted separately. Corsair enforces all of this at the database level — you don't write any filtering logic yourself.
+
+## Enable Multi-Tenancy
+
+Set `multiTenancy: true` in `createCorsair`:
+
+```ts title="src/server/corsair.ts"
+import 'dotenv/config';
+import { Pool } from 'pg';
+import { createCorsair } from 'corsair';
+import { github } from '@corsair-dev/github';
+import { slack } from '@corsair-dev/slack';
+
+const db = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const corsair = createCorsair({
+    multiTenancy: true,
+    plugins: [github(), slack()],
+    database: db,
+    kek: process.env.CORSAIR_KEK!,
+});
+```
+
+With `multiTenancy: true`, calling any plugin directly on `corsair` is a TypeScript compile error. Every operation must go through `withTenant()`. This is enforced at the type level — you can't accidentally bypass it.
+
+## Scope Operations with `withTenant()`
+
+Pass any stable identifier for the user — a database ID, an auth provider subject, anything that uniquely identifies the user in your system:
+
+```ts title="example.ts"
+const tenant = corsair.withTenant('user_abc123');
+
+// API calls use that user's credentials
+await tenant.github.api.repositories.list({ type: 'owner' });
+
+// Database queries return only that user's data
+const repos = await tenant.github.db.repositories.search({});
+
+// Store credentials for that user
+await tenant.github.keys.set_api_key(userGithubToken);
+```
+
+Every read, write, and API call is automatically scoped to the tenant you pass. There is no way to query another user's data through the normal API.
+
+## How Corsair Scopes Data
+
+When you call `corsair.withTenant('user_abc123')`, Corsair applies tenant scoping at the database adapter level:
+
+1. **Every `INSERT`** includes `tenant_id = 'user_abc123'` — all written data is tagged to this user.
+2. **Every `SELECT`** includes `WHERE tenant_id = 'user_abc123'` — reads are filtered to this user's data only.
+3. **Credentials are resolved per-tenant** — API calls use that user's stored token, not a shared one.
+4. **Incoming webhooks** are routed to the correct tenant via the `tenantId` query parameter in the webhook URL.
+
+This is handled entirely inside the database adapter. No middleware, no manual filtering.
+
+## Per-User Credential Setup
+
+Each user connects their own accounts. Store their credentials when they authenticate — for example, at the end of an OAuth callback or when they paste an API token:
+
+```ts title="auth-callback.ts"
+export async function saveUserCredentials(userId: string, githubToken: string) {
+    const tenant = corsair.withTenant(userId);
+    await tenant.github.keys.set_api_key(githubToken);
+}
+```
+
+Credentials are encrypted with your KEK (via a per-tenant DEK) and stored in `corsair_accounts`. One user's token can never be decrypted from another tenant's context.
+
+## Isolated Tenant Operations
+
+Each tenant's data is fully isolated. Two users calling the same endpoint get different results based on their own connected accounts:
+
+```ts title="example.ts"
+// User A's GitHub repos — uses User A's token
+const tenantA = corsair.withTenant('user_111');
+const reposA = await tenantA.github.db.repositories.search({});
+
+// User B's GitHub repos — uses User B's token, completely separate
+const tenantB = corsair.withTenant('user_222');
+const reposB = await tenantB.github.db.repositories.search({});
+```
+
+There is no risk of data leakage between tenants when you use `withTenant()` consistently.
+
+## Webhooks with Multi-Tenancy
+
+When registering your webhook URL with an integration provider, include the user's ID as a `tenantId` query parameter:
+
+```
+https://your-app.com/api/webhook?tenantId=user_abc123
+```
+
+Corsair reads `tenantId` from the query string in `processWebhook` and automatically scopes the database write to that user. You don't write any routing logic:
+
+```ts title="webhook-handler.ts"
+import { processWebhook } from 'corsair';
+import { corsair } from './src/server/corsair';
+
+export async function handleWebhook(req: Request) {
+    const result = await processWebhook(
+        corsair,
+        Object.fromEntries(req.headers),
+        await req.json()
+    );
+    return result.response;
+}
+```
+
+<Note>
+Consider hashing or obscuring the tenant ID in the webhook URL to avoid exposing your user IDs to third-party services.
+</Note>
+
+## What's Next
+
+<CardGroup cols={2}>
+  <Card title="Webhooks" icon="webhook" href="/concepts/webhooks">
+    Learn how to scope incoming webhook events per tenant using the tenantId query parameter.
+  </Card>
+  <Card title="Authentication" icon="lock" href="/concepts/auth">
+    Understand how per-tenant credentials are encrypted and retrieved automatically.
+  </Card>
+  <Card title="Database" icon="database" href="/concepts/database">
+    See how Corsair adds tenant_id to every query and write at the adapter level.
+  </Card>
+  <Card title="Quick Start" icon="rocket" href="/quick-start">
+    Get a working single-tenant setup first, then upgrade to multi-tenancy.
+  </Card>
+</CardGroup>

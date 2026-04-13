@@ -1,0 +1,338 @@
+---
+title: "Google Drive plugin: manage files, folders, and drives"
+description: "Connect Google Drive to your Corsair agent. Upload, download, copy, move, and share files and folders, and manage shared drives with full OAuth 2.0 support."
+---
+
+The Google Drive plugin lets your Corsair agent work with files, folders, and shared drives in a Google Drive account. You can upload and download content, copy or move files between folders, share items with specific users, and receive real-time push notifications when anything changes.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/googledrive
+```
+```bash pnpm
+pnpm install @corsair-dev/googledrive
+```
+```bash yarn
+yarn add @corsair-dev/googledrive
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { googledrive } from "@corsair-dev/googledrive";
+
+export const corsair = createCorsair({
+  plugins: [
+    googledrive({
+      authType: "oauth_2",
+    }),
+  ],
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'oauth_2'` | Authentication method. Defaults to `'oauth_2'` |
+| `credentials` | `object` | OAuth credentials (`clientId`, `clientSecret`) |
+| `hooks` | `object` | Per-endpoint hooks for custom logic |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+
+## Credentials
+
+The plugin authenticates exclusively via OAuth 2.0. You need a Google Cloud project with the Drive API enabled.
+
+<Steps>
+  <Step title="Create a Google Cloud project">
+    Go to [Google Cloud Console](https://console.cloud.google.com/), click **Select a project → New Project**, and create a project.
+  </Step>
+  <Step title="Enable the Google Drive API">
+    Navigate to **APIs & Services → Library**, search for **Google Drive API**, and click **Enable**.
+  </Step>
+  <Step title="Create OAuth 2.0 credentials">
+    Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**. Configure the consent screen, add the scope `https://www.googleapis.com/auth/drive`, and select **Web application**. Add your redirect URI (e.g. `https://yourapp.com/auth/googledrive/callback`). Copy the **Client ID** and **Client Secret**.
+  </Step>
+  <Step title="Store credentials and run the OAuth flow">
+    ```bash
+    pnpm corsair setup --googledrive client_id=your-client-id client_secret=your-client-secret
+    pnpm corsair auth --plugin=googledrive
+    ```
+    Open the printed authorization URL in a browser. After you approve, tokens are saved automatically.
+  </Step>
+</Steps>
+
+| Credential | Required for | Where to find |
+|------------|-------------|---------------|
+| Client ID | OAuth 2.0 | Cloud Console → APIs & Services → Credentials |
+| Client Secret | OAuth 2.0 | Cloud Console → APIs & Services → Credentials |
+| Access Token | OAuth 2.0 | Obtained automatically after OAuth flow |
+| Refresh Token | OAuth 2.0 | Obtained automatically after OAuth flow |
+
+## API reference
+
+### Files
+
+**List files**
+
+```ts
+const files = await corsair.googledrive.api.files.list({
+  q: "mimeType='application/vnd.google-apps.document'",
+  pageSize: 20,
+});
+```
+
+**Get a file**
+
+```ts
+const file = await corsair.googledrive.api.files.get({
+  fileId: "file-id",
+});
+```
+
+**Create a file from text**
+
+```ts
+const file = await corsair.googledrive.api.files.createFromText({
+  name: "notes.txt",
+  content: "Meeting notes...",
+  mimeType: "text/plain",
+  parents: ["folder-id"],
+});
+```
+
+**Upload a file**
+
+```ts
+const file = await corsair.googledrive.api.files.upload({
+  name: "report.pdf",
+  mimeType: "application/pdf",
+  parents: ["folder-id"],
+});
+```
+
+**Update file metadata**
+
+```ts
+await corsair.googledrive.api.files.update({
+  fileId: "file-id",
+  name: "Updated Report",
+  description: "Q2 results",
+});
+```
+
+**Copy a file**
+
+```ts
+const copy = await corsair.googledrive.api.files.copy({
+  fileId: "file-id",
+  name: "Report (copy)",
+  parents: ["archive-folder-id"],
+});
+```
+
+**Move a file**
+
+```ts
+await corsair.googledrive.api.files.move({
+  fileId: "file-id",
+  addParents: "new-folder-id",
+  removeParents: "old-folder-id",
+});
+```
+
+**Download a file**
+
+```ts
+const content = await corsair.googledrive.api.files.download({
+  fileId: "file-id",
+});
+```
+
+**Share a file**
+
+```ts
+await corsair.googledrive.api.files.share({
+  fileId: "file-id",
+  type: "user",
+  role: "reader",
+  emailAddress: "colleague@example.com",
+});
+```
+
+**Delete a file**
+
+```ts
+await corsair.googledrive.api.files.delete({ fileId: "file-id" });
+```
+
+### Folders
+
+**Create a folder**
+
+```ts
+const folder = await corsair.googledrive.api.folders.create({
+  name: "Project Assets",
+  parents: ["parent-folder-id"],
+});
+```
+
+**List folders**
+
+```ts
+const folders = await corsair.googledrive.api.folders.list({
+  q: "name contains 'Project'",
+  pageSize: 10,
+});
+```
+
+**Share a folder**
+
+```ts
+await corsair.googledrive.api.folders.share({
+  folderId: "folder-id",
+  type: "user",
+  role: "writer",
+  emailAddress: "teammate@example.com",
+});
+```
+
+### Shared drives
+
+**Create a shared drive**
+
+```ts
+const drive = await corsair.googledrive.api.sharedDrives.create({
+  name: "Marketing Team Drive",
+});
+```
+
+**List shared drives**
+
+```ts
+const drives = await corsair.googledrive.api.sharedDrives.list({ pageSize: 10 });
+```
+
+### Search
+
+**Search files and folders**
+
+```ts
+const results = await corsair.googledrive.api.search.filesAndFolders({
+  q: "name contains 'Q2' and modifiedTime > '2024-04-01'",
+  pageSize: 25,
+});
+```
+
+## Database
+
+The plugin caches Drive metadata locally so you can query it without hitting the API.
+
+**Synced entities:** `files`, `folders`, `sharedDrives`
+
+**Query files**
+
+```ts
+// Search by name
+const files = await corsair.googledrive.db.files.search({
+  data: { name: "report.pdf" },
+});
+
+// Find starred files
+const starred = await corsair.googledrive.db.files.search({
+  data: { starred: true },
+});
+```
+
+**Files schema**
+
+```ts
+{
+  id: string;
+  name?: string;
+  mimeType?: string;
+  description?: string;
+  starred?: boolean;
+  trashed?: boolean;
+  parents?: string[];
+  webViewLink?: string;
+  createdTime?: string;
+  modifiedTime?: string;
+  size?: string;
+  createdAt?: Date;
+}
+```
+
+**Query folders**
+
+```ts
+const folders = await corsair.googledrive.db.folders.search({
+  data: { name: "Project Assets" },
+});
+```
+
+**Query shared drives**
+
+```ts
+const drives = await corsair.googledrive.db.sharedDrives.search({
+  data: { name: "Marketing Team Drive" },
+});
+```
+
+## Webhooks
+
+The plugin processes Google Drive push notifications automatically. Register your webhook route:
+
+```ts title="app/api/webhook/route.ts"
+import { processWebhook } from "corsair";
+import { corsair } from "@/server/corsair";
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+### `driveChanged`
+
+Fires when a file or folder is created, updated, trashed, or deleted. The `result.data.type` field indicates whether the change was to a file (`fileChanged`) or folder (`folderChanged`).
+
+```ts title="corsair.ts"
+googledrive({
+  webhookHooks: {
+    driveChanged: {
+      after: async (ctx, result) => {
+        if (result.data?.type === "fileChanged") {
+          console.log(`File ${result.data.fileId} was ${result.data.changeType}`);
+        }
+        if (result.data?.type === "folderChanged") {
+          console.log(`Folder ${result.data.folderId} was ${result.data.changeType}`);
+        }
+      },
+    },
+  },
+})
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Google Calendar plugin" icon="calendar" href="/plugins/googlecalendar">
+    Manage calendar events and check availability.
+  </Card>
+  <Card title="Google Sheets plugin" icon="table" href="/plugins/googlesheets">
+    Read and write rows in Google Sheets spreadsheets.
+  </Card>
+  <Card title="Authentication" icon="key" href="/concepts/auth">
+    Learn how Corsair stores and refreshes OAuth tokens.
+  </Card>
+  <Card title="Webhooks" icon="webhook" href="/concepts/webhooks">
+    Understand how Corsair routes and verifies incoming webhooks.
+  </Card>
+</CardGroup>

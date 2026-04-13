@@ -1,0 +1,336 @@
+---
+title: "Notion plugin: pages, databases, and blocks"
+description: "Connect your agent to Notion. Create and query database pages, append blocks, search content, and react to page lifecycle events via webhooks."
+---
+
+The Notion plugin gives your agent or app access to a Notion workspace. You can create and update database pages, query and filter database entries, append content blocks to pages, search across all pages, and receive real-time events when pages are created or updated. Integration token authentication is handled by Corsair.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/notion
+```
+```bash pnpm
+pnpm add @corsair-dev/notion
+```
+```bash yarn
+yarn add @corsair-dev/notion
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```typescript title="corsair.ts"
+import { createCorsair } from 'corsair';
+import { notion } from '@corsair-dev/notion';
+
+export const corsair = createCorsair({
+  plugins: [notion()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+The plugin accepts these options:
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Auth method (default: `'api_key'`) |
+| `key` | `string` | Integration token — prefer DB storage in production |
+| `webhookSecret` | `string` | Secret for `x-notion-signature` verification |
+| `hooks` | `object` | Logic that runs before/after API calls |
+| `webhookHooks` | `object` | Logic that runs before/after webhook events |
+| `errorHandlers` | `object` | Custom error handling per error type |
+
+## Credentials
+
+Notion uses integration token authentication. You create an integration from your workspace settings.
+
+<Steps>
+  <Step title="Create a Notion integration">
+    Go to [notion.so/my-integrations](https://www.notion.so/my-integrations), click **+ New integration**, give it a name, and select the workspace. Copy the **Internal Integration Token**.
+  </Step>
+  <Step title="Share pages with the integration">
+    For each database or page your integration needs to access, open it in Notion, click **Share**, and invite your integration.
+  </Step>
+  <Step title="Store the token">
+    ```bash
+    pnpm corsair setup --notion api_key=your-integration-token
+    ```
+  </Step>
+  <Step title="Add a webhook secret (optional)">
+    If you plan to receive webhook events, store a secret for signature verification:
+
+    ```bash
+    pnpm corsair setup --notion webhook_signature=your-webhook-secret
+    ```
+  </Step>
+</Steps>
+
+## API reference
+
+### Database pages
+
+**Create a page in a database**
+
+```typescript
+await corsair.notion.api.databasePages.createDatabasePage({
+  database_id: 'database-id',
+  properties: {
+    Name: { title: [{ text: { content: 'New Task' } }] },
+    Status: { select: { name: 'In Progress' } },
+    Priority: { select: { name: 'High' } },
+  },
+});
+```
+
+**Query database pages with a filter**
+
+```typescript
+const pages = await corsair.notion.api.databasePages.getManyDatabasePages({
+  database_id: 'database-id',
+  filter: {
+    property: 'Status',
+    select: { equals: 'In Progress' },
+  },
+  sorts: [{ property: 'Created', direction: 'descending' }],
+  page_size: 50,
+});
+```
+
+**Update a database page**
+
+```typescript
+await corsair.notion.api.databasePages.updateDatabasePage({
+  page_id: 'page-id',
+  properties: {
+    Status: { select: { name: 'Done' } },
+  },
+});
+```
+
+**Get a single database page**
+
+```typescript
+const page = await corsair.notion.api.databasePages.getDatabasePage({
+  page_id: 'page-id',
+});
+```
+
+### Databases
+
+**Get a database**
+
+```typescript
+const db = await corsair.notion.api.databases.getDatabase({
+  database_id: 'database-id',
+});
+```
+
+**Search databases**
+
+```typescript
+const databases = await corsair.notion.api.databases.searchDatabase({
+  query: 'Tasks',
+});
+```
+
+**List all accessible databases**
+
+```typescript
+const databases = await corsair.notion.api.databases.getManyDatabases({
+  page_size: 50,
+});
+```
+
+### Pages
+
+**Create a page**
+
+```typescript
+const page = await corsair.notion.api.pages.createPage({
+  parent: { page_id: 'parent-page-id' },
+  properties: {
+    title: {
+      title: [{ text: { content: 'Meeting Notes — Jan 15' } }],
+    },
+  },
+});
+```
+
+**Search pages**
+
+```typescript
+const results = await corsair.notion.api.pages.searchPage({
+  query: 'Meeting Notes',
+  page_size: 20,
+});
+```
+
+**Archive a page**
+
+```typescript
+await corsair.notion.api.pages.archivePage({ page_id: 'page-id' });
+```
+
+### Blocks
+
+**Append blocks to a page**
+
+```typescript
+await corsair.notion.api.blocks.appendBlock({
+  block_id: 'page-id',
+  children: [
+    {
+      type: 'paragraph',
+      paragraph: {
+        rich_text: [{ type: 'text', text: { content: 'Hello from Corsair!' } }],
+      },
+    },
+    {
+      type: 'heading_2',
+      heading_2: {
+        rich_text: [{ type: 'text', text: { content: 'Next steps' } }],
+      },
+    },
+  ],
+});
+```
+
+**List child blocks**
+
+```typescript
+const blocks = await corsair.notion.api.blocks.getManyChildBlocks({
+  block_id: 'page-id',
+  page_size: 100,
+});
+```
+
+### Users
+
+**List all workspace users**
+
+```typescript
+const users = await corsair.notion.api.users.getManyUsers({ page_size: 100 });
+```
+
+**Get a specific user**
+
+```typescript
+const user = await corsair.notion.api.users.getUser({ user_id: 'user-id' });
+```
+
+## Database
+
+Corsair syncs Notion content to your local database as you make API calls.
+
+**Synced entities:** `databases`, `pages`, `users`
+
+```typescript
+// Find active databases
+const databases = await corsair.notion.db.databases.search({
+  data: { archived: false },
+});
+
+// Find database pages
+const pages = await corsair.notion.db.pages.search({
+  data: { parent_type: 'database' },
+});
+
+// Find human users (not bots)
+const users = await corsair.notion.db.users.search({
+  data: { type: 'person' },
+});
+```
+
+**Pages schema**
+
+```typescript
+{
+  id: string;                 // Notion page ID
+  title?: string;
+  url: string;
+  created_time: string;       // ISO timestamp
+  last_edited_time: string;   // ISO timestamp
+  parent_type: string;        // 'database' | 'page' | 'workspace'
+  parent_id?: string;
+  archived: boolean;
+  properties?: Record<string, unknown>;
+}
+```
+
+## Webhooks
+
+Notion sends page lifecycle events to your webhook endpoint, identified by the `x-notion-signature` header.
+
+**Webhook endpoint**
+
+```typescript title="app/api/webhook/route.ts"
+import { processWebhook } from 'corsair';
+import { corsair } from '@/server/corsair';
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+**Handle page events**
+
+```typescript title="corsair.ts"
+notion({
+  webhookHooks: {
+    databasePages: {
+      pageCreated: {
+        after: async (ctx, result) => {
+          await inngest.send({
+            name: 'notion/page-created',
+            data: {
+              tenantId: ctx.tenantId,
+              pageId: result.data.id,
+              databaseId: result.data.parent?.database_id,
+            },
+          });
+        },
+      },
+      pageUpdated: {
+        after: async (ctx, result) => {
+          console.log('Page updated:', result.data.id);
+          console.log('Properties:', result.data.properties);
+        },
+      },
+    },
+  },
+})
+```
+
+**Available webhook events**
+
+| Event | Trigger |
+|-------|---------|
+| `databasePages.pageCreated` | Page created in a database |
+| `databasePages.pageUpdated` | Page updated in a database |
+| `verification` | URL verification handshake (handled automatically) |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Core concepts: auth" icon="key" href="/concepts/auth">
+    How Corsair stores Notion integration tokens.
+  </Card>
+  <Card title="Core concepts: webhooks" icon="webhook" href="/concepts/webhooks">
+    How webhook routing and signature verification work.
+  </Card>
+  <Card title="Core concepts: database" icon="database" href="/concepts/database">
+    Querying synced pages and database data.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Connect multiple Notion workspaces in one app.
+  </Card>
+</CardGroup>

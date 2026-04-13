@@ -1,0 +1,226 @@
+---
+title: "PostHog plugin: event tracking and product analytics"
+description: "Connect PostHog to Corsair. Track custom events, page views, and user identities, then receive real-time webhook notifications when events are captured."
+---
+
+The PostHog plugin lets your Corsair agent send analytics events to PostHog and receive real-time notifications when events are captured. You can track custom actions, page views, and screen views, create or update user identities, and link multiple distinct IDs for the same user with aliases.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/posthog
+```
+```bash pnpm
+pnpm install @corsair-dev/posthog
+```
+```bash yarn
+yarn add @corsair-dev/posthog
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { posthog } from "@corsair-dev/posthog";
+
+export const corsair = createCorsair({
+  plugins: [posthog()],
+});
+```
+
+You can also supply the API key inline:
+
+```ts title="corsair.ts"
+posthog({
+  key: process.env.POSTHOG_API_KEY,
+  webhookSecret: process.env.POSTHOG_WEBHOOK_SECRET,
+})
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Authentication method. Defaults to `'api_key'` |
+| `key` | `string` | Project API key. If omitted, the key is read from the database |
+| `webhookSecret` | `string` | Signing secret for verifying incoming webhook payloads |
+| `hooks` | `object` | Per-endpoint hooks for custom logic |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handler overrides |
+
+## Credentials
+
+<Steps>
+  <Step title="Get your Project API Key">
+    Log in to [app.posthog.com](https://app.posthog.com), go to **Project Settings**, and find your **Project API Key** in the left sidebar.
+  </Step>
+  <Step title="Store the credential">
+    ```bash
+    pnpm corsair setup --posthog api_key=your-project-api-key
+    ```
+  </Step>
+</Steps>
+
+**Webhook destination (optional)**
+
+In PostHog, go to **Data Pipelines → Destinations**, click **New destination**, select **Webhook**, enter your endpoint URL, and save. If the destination provides a signing secret, store it:
+
+```bash
+pnpm corsair setup --posthog webhook_signature=your-webhook-secret
+```
+
+| Credential | Required for | Where to find |
+|------------|-------------|---------------|
+| Project API Key | API calls | Project Settings → Project API Key |
+| Webhook Secret | Webhook verification | Data Pipelines → Destinations → Webhook |
+
+## API reference
+
+### Events
+
+**Track a custom event**
+
+```ts
+await corsair.posthog.api.events.eventCreate({
+  distinct_id: "user-123",
+  event: "plan_upgraded",
+  properties: {
+    from_plan: "starter",
+    to_plan: "pro",
+    mrr_delta: 49,
+  },
+});
+```
+
+**Track a page view**
+
+```ts
+await corsair.posthog.api.events.trackPage({
+  distinct_id: "user-123",
+  url: "https://yourapp.com/pricing",
+  properties: { referrer: "https://google.com" },
+});
+```
+
+**Track a screen view (mobile)**
+
+```ts
+await corsair.posthog.api.events.trackScreen({
+  distinct_id: "user-123",
+  screen_name: "CheckoutScreen",
+  properties: { app_version: "2.1.0" },
+});
+```
+
+**Create or update a user identity**
+
+```ts
+await corsair.posthog.api.events.identityCreate({
+  distinct_id: "user-123",
+  properties: {
+    email: "user@example.com",
+    name: "Alice Smith",
+    plan: "pro",
+  },
+});
+```
+
+**Create an alias**
+
+Link two distinct IDs so PostHog treats them as the same user:
+
+```ts
+await corsair.posthog.api.events.aliasCreate({
+  distinct_id: "user-123",
+  alias: "anon-456",
+});
+```
+
+## Database
+
+The plugin caches tracked events locally for fast queries.
+
+**Synced entities:** `events`
+
+**Query events**
+
+```ts
+// Find all purchase events
+const purchases = await corsair.posthog.db.events.search({
+  data: { event: "plan_upgraded" },
+});
+
+// Find events for a specific user
+const userEvents = await corsair.posthog.db.events.search({
+  data: { distinct_id: "user-123" },
+});
+```
+
+**Events schema**
+
+```ts
+{
+  id: string;
+  event: string;
+  distinct_id: string;
+  timestamp?: string;
+  uuid?: string;
+  properties?: Record<string, any>;
+  createdAt?: Date | null;
+}
+```
+
+## Webhooks
+
+The plugin processes PostHog webhook events automatically. Register your webhook route:
+
+```ts title="app/api/webhook/route.ts"
+import { processWebhook } from "corsair";
+import { corsair } from "@/server/corsair";
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+Point your PostHog webhook destination to `https://your-domain.com/api/webhook`.
+
+### `events.captured`
+
+Fires when an event is captured in PostHog.
+
+```ts title="corsair.ts"
+posthog({
+  webhookHooks: {
+    events: {
+      captured: {
+        after: async (ctx, result) => {
+          console.log("PostHog event captured:", result.data.event);
+        },
+      },
+    },
+  },
+})
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Amplitude plugin" icon="chart-line" href="/plugins/amplitude">
+    Track events and manage cohorts in Amplitude.
+  </Card>
+  <Card title="Sentry plugin" icon="bug" href="/plugins/sentry">
+    Correlate error events from Sentry with analytics data.
+  </Card>
+  <Card title="Resend plugin" icon="mail" href="/plugins/resend">
+    Trigger emails based on captured analytics events.
+  </Card>
+  <Card title="Webhooks" icon="webhook" href="/concepts/webhooks">
+    Understand how Corsair routes and verifies incoming webhooks.
+  </Card>
+</CardGroup>

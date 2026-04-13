@@ -1,0 +1,367 @@
+---
+title: "Todoist plugin: manage tasks, projects, and reminders"
+description: "Connect your AI agent to Todoist to create, update, and complete tasks — with webhook support for real-time task and project lifecycle events."
+---
+
+The Todoist plugin lets your application manage tasks, projects, sections, comments, labels, and reminders through the Todoist REST API. You can create tasks from natural language, react to task completions via webhooks, and query cached task data without round-tripping to Todoist on every request.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/todoist
+```
+```bash pnpm
+pnpm install @corsair-dev/todoist
+```
+```bash yarn
+yarn add @corsair-dev/todoist
+```
+</CodeGroup>
+
+## Configuration
+
+Add the Todoist plugin to your `createCorsair()` call:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { todoist } from "@corsair-dev/todoist";
+
+export const corsair = createCorsair({
+  plugins: [
+    todoist({
+      key: process.env.TODOIST_API_TOKEN,
+      webhookSecret: process.env.TODOIST_WEBHOOK_SECRET,
+    }),
+  ],
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Authentication method (defaults to `'api_key'`) |
+| `key` | `string` | API token. Uses stored credentials if omitted. |
+| `webhookSecret` | `string` | Webhook secret for request verification |
+| `hooks` | `object` | Lifecycle hooks to run before or after API calls |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handling logic |
+| `permissions` | `object` | Permission configuration for AI agent access |
+
+### Using hooks
+
+```ts title="corsair.ts"
+todoist({
+  hooks: {
+    tasks: {
+      create: {
+        before: async (ctx, input) => {
+          console.log("Creating task:", input.content);
+          return { ctx, input };
+        },
+      },
+    },
+  },
+})
+```
+
+## Credentials
+
+The Todoist plugin uses a personal API token for authentication.
+
+<Steps>
+  <Step title="Get your API token">
+    Log in to [todoist.com](https://todoist.com) and go to **Settings** → **Integrations** → **Developer**. Copy your **API token**.
+  </Step>
+  <Step title="Store the token">
+    ```bash
+    pnpm corsair setup --todoist api_key=your-api-token
+    ```
+  </Step>
+  <Step title="(Optional) Store a webhook secret">
+    If you plan to receive webhooks, configure verification:
+    ```bash
+    pnpm corsair setup --todoist webhook_signature=your-webhook-secret
+    ```
+  </Step>
+</Steps>
+
+## API Reference
+
+### Tasks
+
+**`tasks.getMany`** — List tasks with optional filters.
+
+```ts
+const tasks = await corsair.todoist.api.tasks.getMany({
+  projectId: "project-id",
+  label: "urgent",
+  filter: "today | overdue",
+});
+```
+
+**`tasks.get`** — Get a task by ID.
+
+```ts
+const task = await corsair.todoist.api.tasks.get({ taskId: "task-id" });
+```
+
+**`tasks.create`** — Create a task.
+
+```ts
+const task = await corsair.todoist.api.tasks.create({
+  content: "Review pull request",
+  projectId: "project-id",
+  dueString: "tomorrow",
+  priority: 3,
+  labels: ["github"],
+});
+```
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `content` | `string` | Yes | Task text |
+| `projectId` | `string` | No | Project to add the task to |
+| `sectionId` | `string` | No | Section within the project |
+| `parentId` | `string` | No | Parent task ID (for subtasks) |
+| `labels` | `string[]` | No | Label names |
+| `priority` | `number` | No | Priority 1–4 (4 = urgent) |
+| `dueString` | `string` | No | Natural language due date |
+| `dueDate` | `string` | No | Due date (YYYY-MM-DD) |
+
+**`tasks.quickAdd`** — Add a task using natural language input.
+
+```ts
+const task = await corsair.todoist.api.tasks.quickAdd({
+  text: "Buy groceries tomorrow at 10am #Shopping p1",
+});
+```
+
+**`tasks.update`** — Update a task.
+
+```ts
+await corsair.todoist.api.tasks.update({
+  taskId: "task-id",
+  content: "Buy organic groceries",
+  priority: 3,
+});
+```
+
+**`tasks.close`** — Mark a task as complete.
+
+```ts
+await corsair.todoist.api.tasks.close({ taskId: "task-id" });
+```
+
+**`tasks.reopen`** — Reopen a completed task.
+
+```ts
+await corsair.todoist.api.tasks.reopen({ taskId: "task-id" });
+```
+
+**`tasks.move`** — Move a task to a different project or section.
+
+```ts
+await corsair.todoist.api.tasks.move({
+  taskId: "task-id",
+  projectId: "new-project-id",
+});
+```
+
+**`tasks.delete`** — Delete a task.
+
+```ts
+await corsair.todoist.api.tasks.delete({ taskId: "task-id" });
+```
+
+### Projects
+
+**`projects.getMany`** — List all projects.
+
+```ts
+const projects = await corsair.todoist.api.projects.getMany({});
+```
+
+**`projects.create`** — Create a project.
+
+```ts
+const project = await corsair.todoist.api.projects.create({
+  name: "Work",
+  color: "blue",
+  isFavorite: true,
+});
+```
+
+**`projects.update`** / **`projects.archive`** / **`projects.delete`** — Update, archive, or delete a project.
+
+```ts
+await corsair.todoist.api.projects.update({
+  projectId: "project-id",
+  name: "Work Q1",
+});
+
+await corsair.todoist.api.projects.archive({ projectId: "project-id" });
+await corsair.todoist.api.projects.delete({ projectId: "project-id" });
+```
+
+### Sections
+
+```ts
+// Create a section
+await corsair.todoist.api.sections.create({
+  name: "In Progress",
+  projectId: "project-id",
+  order: 1,
+});
+
+// List sections for a project
+const sections = await corsair.todoist.api.sections.getMany({
+  projectId: "project-id",
+});
+```
+
+### Comments
+
+```ts
+// Add a comment to a task
+await corsair.todoist.api.comments.create({
+  taskId: "task-id",
+  content: "This is done, please review.",
+});
+```
+
+### Labels
+
+```ts
+// Create a label
+await corsair.todoist.api.labels.create({
+  name: "urgent",
+  color: "red",
+});
+```
+
+### Reminders
+
+```ts
+// Create a reminder for a task
+await corsair.todoist.api.reminders.create({
+  taskId: "task-id",
+  type: "absolute",
+  dueDatetime: "2024-02-15T10:00:00Z",
+});
+```
+
+## Database
+
+The Todoist plugin caches task management data locally for fast queries.
+
+**Synced entities:** `tasks`, `projects`, `sections`, `labels`
+
+### Tasks schema
+
+```ts
+{
+  id: string;
+  content: string;
+  description?: string;
+  project_id?: string;
+  section_id?: string;
+  parent_id?: string;
+  priority: number;           // 1-4, 4 = urgent
+  labels: string[];
+  is_completed: boolean;
+  creator_id: string;
+  created_at: string;
+  due?: {
+    date: string;
+    datetime?: string;
+    is_recurring: boolean;
+  };
+  url: string;
+}
+```
+
+### Querying cached data
+
+```ts
+// Find incomplete tasks in a project
+const tasks = await corsair.todoist.db.tasks.search({
+  data: { project_id: "project-id", is_completed: false },
+});
+
+// Find favorite projects
+const favorites = await corsair.todoist.db.projects.search({
+  data: { is_favorite: true },
+});
+
+// Multi-tenant query
+const tenant = corsair.withTenant("user-123");
+const tenantTasks = await tenant.todoist.db.tasks.search({
+  data: { is_completed: false },
+});
+```
+
+## Webhooks
+
+Todoist webhooks are identified by the `x-todoist-delivery-id` header. Register your webhook endpoint:
+
+```ts title="app/api/webhook/route.ts"
+import { processWebhook } from "corsair";
+import { corsair } from "@/server/corsair";
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+### Available events
+
+| Event | Fires when |
+|-------|-----------|
+| `items.added` | A new task is added |
+| `items.updated` | A task is updated |
+| `items.completed` | A task is completed |
+| `items.uncompleted` | A completed task is reopened |
+| `items.deleted` | A task is deleted |
+| `notes.added` | A comment is added |
+| `notes.updated` | A comment is updated |
+| `notes.deleted` | A comment is deleted |
+| `projects.added` | A new project is created |
+| `projects.updated` | A project is updated |
+| `projects.archived` | A project is archived |
+| `projects.unarchived` | A project is unarchived |
+| `projects.deleted` | A project is deleted |
+
+```ts title="corsair.ts"
+todoist({
+  webhookHooks: {
+    "items.completed": async (event) => {
+      console.log("Task completed:", event.event_data?.content);
+      console.log("Project:", event.event_data?.project_id);
+    },
+    "projects.added": async (event) => {
+      console.log("Project created:", event.event_data?.name);
+    },
+  },
+})
+```
+
+**Key fields on task events:** `event_data.id`, `event_data.content`, `event_data.project_id`, `event_data.due`, `event_data.priority`, `initiator`
+
+<CardGroup cols={2}>
+  <Card title="Authentication concepts" icon="key" href="/concepts/auth">
+    Learn how Corsair stores and manages API tokens.
+  </Card>
+  <Card title="Webhook concepts" icon="webhook" href="/concepts/webhooks">
+    Understand how Corsair routes and verifies webhook events.
+  </Card>
+  <Card title="Database concepts" icon="database" href="/concepts/database">
+    Learn about synced entities and querying patterns.
+  </Card>
+  <Card title="Hooks concepts" icon="code" href="/concepts/hooks">
+    Add before/after logic to any API call with hooks.
+  </Card>
+</CardGroup>

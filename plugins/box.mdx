@@ -1,0 +1,190 @@
+---
+title: "Box plugin: manage cloud files and folders via OAuth"
+description: "Connect your AI agent to Box cloud storage to list, upload, download, and organize files and folders using OAuth 2.0 user authentication."
+---
+
+The Box plugin lets your application interact with Box cloud storage through OAuth 2.0. You can list folder contents, retrieve file details, create new folders, and upload files — with per-tenant credential isolation so each user has access to their own Box account.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/box
+```
+```bash pnpm
+pnpm install @corsair-dev/box
+```
+```bash yarn
+yarn add @corsair-dev/box
+```
+</CodeGroup>
+
+## Configuration
+
+Add the Box plugin to your `createCorsair()` call:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { box } from "@corsair-dev/box";
+
+export const corsair = createCorsair({
+  plugins: [box()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'oauth_2'` | Authentication method (defaults to `'oauth_2'`) |
+| `webhookSecret` | `string` | Webhook signing secret (optional) |
+| `hooks` | `object` | Lifecycle hooks to run before or after API calls |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handling logic |
+
+## Credentials
+
+The Box plugin authenticates using standard OAuth 2.0. You need a Box Custom App with a client ID and client secret.
+
+<Steps>
+  <Step title="Create a Box app">
+    Go to the [Box Developer Console](https://app.box.com/developers/console) and click **Create New App**. Select **Custom App** and choose **Standard OAuth 2.0** as the authentication method, then give your app a name.
+  </Step>
+  <Step title="Configure OAuth settings">
+    In the **Configuration** tab, add a redirect URI for the CLI flow: `http://localhost:<port>`. Under **Application Scopes**, select:
+    - `Read all files and folders stored in Box`
+    - `Write all files and folders stored in Box`
+
+    Save your changes.
+  </Step>
+  <Step title="Copy your credentials">
+    From the **Configuration** tab, copy your **Client ID** and **Client Secret**.
+  </Step>
+  <Step title="Store and authorize">
+    ```bash
+    pnpm corsair setup --box client_id=your-client-id client_secret=your-client-secret
+    pnpm corsair auth --plugin=box
+    ```
+    The CLI prints an authorization URL — open it in a browser. Once you approve, tokens are saved automatically.
+  </Step>
+</Steps>
+
+## API Reference
+
+**`files.list`** — List files and folders inside a folder. Use `"0"` for the root folder.
+
+```ts
+const files = await corsair.box.api.files.list({
+  folderId: "0",
+});
+```
+
+**`files.get`** — Get details for a specific file.
+
+```ts
+const file = await corsair.box.api.files.get({
+  fileId: "file-id",
+});
+```
+
+**`files.upload`** — Upload a file to Box.
+
+```ts
+await corsair.box.api.files.upload({
+  name: "document.pdf",
+  parentId: "0",
+  content: fileBuffer,
+});
+```
+
+**`folders.create`** — Create a new folder.
+
+```ts
+await corsair.box.api.folders.create({
+  name: "New Folder",
+  parentId: "0",
+});
+```
+
+## Database
+
+The Box plugin caches file and folder metadata locally for fast queries without making live API calls.
+
+**Synced entities:** `files`, `folders`
+
+### Files schema
+
+```ts
+{
+  id: string;
+  name: string;
+  type: "file";
+  size?: number;
+  sha1?: string;
+  etag?: string;
+  sequenceId?: string;
+  description?: string;
+  parentId?: string;
+  createdAt?: string;
+  modifiedAt?: string;
+  ownedById?: string;
+  extension?: string;
+  contentCreatedAt?: string;
+  contentModifiedAt?: string;
+}
+```
+
+### Folders schema
+
+```ts
+{
+  id: string;
+  name: string;
+  type: "folder";
+  etag?: string;
+  sequenceId?: string;
+  description?: string;
+  parentId?: string;
+  createdAt?: string;
+  modifiedAt?: string;
+  itemStatus?: string;
+}
+```
+
+### Querying cached data
+
+```ts
+// Find a file by name
+const files = await corsair.box.db.files.search({
+  data: { name: "report.pdf" },
+});
+
+// Find files in a specific folder
+const folderFiles = await corsair.box.db.files.search({
+  data: { parentId: "folder-id" },
+});
+
+// List root-level folders
+const folders = await corsair.box.db.folders.search({
+  data: { parentId: "0" },
+});
+
+// Multi-tenant query
+const tenant = corsair.withTenant("user-123");
+const tenantFiles = await tenant.box.db.files.search({ data: {} });
+```
+
+<CardGroup cols={2}>
+  <Card title="Authentication concepts" icon="key" href="/concepts/auth">
+    Learn how Corsair manages OAuth tokens across tenants.
+  </Card>
+  <Card title="Database concepts" icon="database" href="/concepts/database">
+    Understand synced entities and local querying patterns.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Isolate credentials and data per user with withTenant().
+  </Card>
+  <Card title="Hooks concepts" icon="code" href="/concepts/hooks">
+    Add before/after logic to any API call with hooks.
+  </Card>
+</CardGroup>

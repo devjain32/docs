@@ -1,0 +1,358 @@
+---
+title: "GitHub plugin: repos, issues, and pull requests"
+description: "Connect your agent to GitHub. Manage issues, pull requests, repositories, releases, and workflows, and react to push and PR events via webhooks."
+---
+
+The GitHub plugin gives your agent or app complete access to the GitHub API. You can create and triage issues, review pull requests, list commits, read file contents, create releases, and trigger workflows — plus respond to real-time events when code is pushed or pull requests are opened. Both Personal Access Token and OAuth app authentication are supported.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/github
+```
+```bash pnpm
+pnpm add @corsair-dev/github
+```
+```bash yarn
+yarn add @corsair-dev/github
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```typescript title="corsair.ts"
+import { createCorsair } from 'corsair';
+import { github } from '@corsair-dev/github';
+
+export const corsair = createCorsair({
+  plugins: [github()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+The plugin accepts these options:
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key' \| 'oauth_2'` | Auth method |
+| `credentials` | `object` | Token (API key) or `clientId`/`clientSecret` (OAuth) |
+| `webhookSecret` | `string` | Webhook signing secret |
+| `hooks` | `object` | Logic that runs before/after API calls |
+| `webhookHooks` | `object` | Logic that runs before/after webhook events |
+
+## Credentials
+
+<Tabs>
+  <Tab title="Personal Access Token">
+    <Steps>
+      <Step title="Generate a token">
+        Go to [GitHub Settings → Developer settings → Personal access tokens → Tokens (classic)](https://github.com/settings/tokens) and click **Generate new token (classic)**. Select scopes: `repo`, `read:org`, `read:user`, and any others your agent needs.
+      </Step>
+      <Step title="Store the token">
+        ```bash
+        pnpm corsair setup --github api_key=your-personal-access-token
+        ```
+      </Step>
+    </Steps>
+
+    <Warning>
+    Copy the token immediately after generation — GitHub only shows it once.
+    </Warning>
+  </Tab>
+  <Tab title="OAuth 2.0">
+    Use OAuth when users connect their own GitHub accounts (multi-tenant apps).
+
+    <Steps>
+      <Step title="Register an OAuth app">
+        Go to [GitHub Settings → Developer settings → OAuth Apps](https://github.com/settings/developers) and click **New OAuth App**. Set the Authorization callback URL (e.g., `https://yourapp.com/auth/github/callback`).
+      </Step>
+      <Step title="Copy credentials and authorize">
+        Copy the **Client ID** and generate a **Client Secret**, then run:
+        ```bash
+        pnpm corsair setup --github client_id=your-client-id client_secret=your-client-secret
+        pnpm corsair auth --plugin=github
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+</Tabs>
+
+**Webhook secret (optional)**
+
+To receive verified webhook events, create a webhook in your repository under **Settings → Webhooks**, set a secret, and store it:
+
+```bash
+pnpm corsair setup --github webhook_signature=your-webhook-secret
+```
+
+## API reference
+
+### Issues
+
+**List issues**
+
+```typescript
+const issues = await corsair.github.api.issues.list({
+  owner: 'octocat',
+  repo: 'Hello-World',
+  state: 'open',
+});
+```
+
+**Create an issue**
+
+```typescript
+const issue = await corsair.github.api.issues.create({
+  owner: 'octocat',
+  repo: 'Hello-World',
+  title: 'Bug: Login form not working',
+  body: 'Steps to reproduce...',
+  labels: ['bug', 'priority-high'],
+});
+```
+
+**Update an issue**
+
+```typescript
+await corsair.github.api.issues.update({
+  owner: 'octocat',
+  repo: 'Hello-World',
+  issueNumber: 42,
+  state: 'closed',
+  stateReason: 'completed',
+});
+```
+
+**Add a comment**
+
+```typescript
+await corsair.github.api.issues.createComment({
+  owner: 'octocat',
+  repo: 'Hello-World',
+  issueNumber: 42,
+  body: 'This looks good to me!',
+});
+```
+
+### Pull requests
+
+**List pull requests**
+
+```typescript
+const pullRequests = await corsair.github.api.pullRequests.list({
+  owner: 'octocat',
+  repo: 'Hello-World',
+  state: 'open',
+});
+```
+
+**Get a pull request**
+
+```typescript
+const pr = await corsair.github.api.pullRequests.get({
+  owner: 'octocat',
+  repo: 'Hello-World',
+  pullNumber: 1,
+});
+```
+
+**Create a review**
+
+```typescript
+await corsair.github.api.pullRequests.createReview({
+  owner: 'octocat',
+  repo: 'Hello-World',
+  pullNumber: 1,
+  event: 'APPROVE',
+  body: 'Looks good!',
+});
+```
+
+### Repositories
+
+**List repositories**
+
+```typescript
+const repos = await corsair.github.api.repositories.list({
+  owner: 'octocat',
+  type: 'all',
+});
+```
+
+**List commits**
+
+```typescript
+const commits = await corsair.github.api.repositories.listCommits({
+  owner: 'octocat',
+  repo: 'Hello-World',
+  since: '2024-01-01T00:00:00Z',
+});
+```
+
+**Read file contents**
+
+```typescript
+const content = await corsair.github.api.repositories.getContent({
+  owner: 'octocat',
+  repo: 'Hello-World',
+  path: 'README.md',
+  ref: 'main',
+});
+```
+
+### Releases
+
+**Create a release**
+
+```typescript
+const release = await corsair.github.api.releases.create({
+  owner: 'octocat',
+  repo: 'Hello-World',
+  tagName: 'v1.0.0',
+  name: 'Version 1.0.0',
+  body: 'Initial release',
+  draft: false,
+  prerelease: false,
+});
+```
+
+### Workflows
+
+**List workflow runs**
+
+```typescript
+const runs = await corsair.github.api.workflows.listRuns({
+  owner: 'octocat',
+  repo: 'Hello-World',
+  status: 'success',
+});
+```
+
+## Database
+
+Corsair syncs GitHub data to your local database whenever you call API endpoints. Query it without making additional API requests.
+
+**Synced entities:** `users`, `repositories`, `issues`, `pullRequests`, `releases`, `workflows`
+
+```typescript
+// Find a repository by name
+const repos = await corsair.github.db.repositories.search({
+  data: { name: 'Hello-World' },
+});
+
+// Find open issues
+const openIssues = await corsair.github.db.issues.search({
+  data: { state: 'open' },
+});
+
+// Find merged pull requests
+const mergedPRs = await corsair.github.db.pullRequests.search({
+  data: { merged: true },
+});
+
+// Find draft releases
+const drafts = await corsair.github.db.releases.search({
+  data: { draft: true },
+});
+
+// Find active workflows
+const active = await corsair.github.db.workflows.search({
+  data: { state: 'active' },
+});
+```
+
+## Webhooks
+
+Point your repository's webhook URL to your Corsair endpoint. Corsair verifies signatures using HMAC-SHA256.
+
+**Webhook endpoint**
+
+```typescript title="app/api/webhook/route.ts"
+import { processWebhook } from 'corsair';
+import { corsair } from '@/server/corsair';
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+**Handle pull request events**
+
+```typescript title="corsair.ts"
+github({
+  webhookHooks: {
+    pullRequestOpened: {
+      after: async (ctx, result) => {
+        const pr = result.data.pull_request;
+        // Skip draft PRs
+        if (pr.draft) return;
+        await notifyTeam({ title: `New PR: ${pr.title}`, url: pr.html_url });
+      },
+    },
+    pullRequestClosed: {
+      after: async (ctx, result) => {
+        const pr = result.data.pull_request;
+        if (pr.merged) {
+          await triggerDeployment(pr);
+        }
+      },
+    },
+  },
+})
+```
+
+**Handle push events**
+
+```typescript title="corsair.ts"
+github({
+  webhookHooks: {
+    push: {
+      after: async (ctx, result) => {
+        const { ref, commits, repository } = result.data;
+        if (ref === `refs/heads/${repository.default_branch}`) {
+          await inngest.send({
+            name: 'github/main-push',
+            data: { tenantId: ctx.tenantId, commitCount: commits.length },
+          });
+        }
+      },
+    },
+  },
+})
+```
+
+**Available webhook events**
+
+| Event | Trigger |
+|-------|---------|
+| `pullRequests.pullRequestOpened` | Pull request opened |
+| `pullRequests.pullRequestClosed` | Pull request closed or merged |
+| `pullRequests.pullRequestSynchronize` | New commits pushed to an open PR |
+| `push` | Commits pushed to any branch |
+| `stars.starCreated` | Repository starred |
+| `stars.starDeleted` | Repository unstarred |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Core concepts: auth" icon="key" href="/concepts/auth">
+    How Corsair stores PATs and OAuth tokens.
+  </Card>
+  <Card title="Core concepts: webhooks" icon="webhook" href="/concepts/webhooks">
+    How webhook routing and HMAC verification work.
+  </Card>
+  <Card title="Core concepts: database" icon="database" href="/concepts/database">
+    Querying synced repos, issues, and pull requests.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Connect multiple GitHub accounts in one app.
+  </Card>
+</CardGroup>

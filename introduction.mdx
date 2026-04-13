@@ -1,0 +1,76 @@
+---
+title: "Corsair: the integration layer for AI agents"
+description: "Corsair gives your agent access to 50+ integrations — Slack, GitHub, Linear, Gmail, and more — handling all auth, webhooks, and data sync automatically."
+---
+
+Corsair is the integration layer for AI agents. It handles all the plumbing — OAuth flows, token refresh, webhook verification, local data caching — so the only code you write is the part specific to your use case. Connect your agent to dozens of services with a few lines of TypeScript.
+
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quick-start">
+    Install Corsair, run your first prompt, and see your agent calling real APIs in minutes.
+  </Card>
+  <Card title="MCP Adapters" icon="plug" href="/mcp-adapters/overview">
+    Connect Corsair to Claude, OpenAI, Vercel AI, Mastra, and more.
+  </Card>
+  <Card title="Core Concepts" icon="book" href="/concepts/integrations">
+    Understand how integrations, auth, webhooks, and multi-tenancy work.
+  </Card>
+  <Card title="Plugins" icon="puzzle-piece" href="/plugins/slack">
+    Browse all 50+ integrations — Slack, GitHub, HubSpot, Gmail, and many more.
+  </Card>
+</CardGroup>
+
+## How it works
+
+Declare your integrations, connect your agent, and start prompting:
+
+```typescript
+import { createCorsair } from 'corsair';
+import { slack } from '@corsair-dev/slack';
+import { github } from '@corsair-dev/github';
+import { linear } from '@corsair-dev/linear';
+
+export const corsair = createCorsair({
+  plugins: [slack(), github(), linear()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+Your agent gets four MCP tools automatically — no matter how many plugins you have:
+
+| Tool | What it does |
+|---|---|
+| `corsair_setup` | Check auth status and get credential instructions |
+| `list_operations` | Discover every available API endpoint |
+| `get_schema` | Inspect parameters for a specific endpoint |
+| `run_script` | Execute a JS snippet with `corsair` in scope |
+
+## Why Corsair
+
+<CardGroup cols={2}>
+  <Card title="Your data, your database" icon="database">
+    Everything stays in your own database. No data leaving to a third-party, no vendor lock-in.
+  </Card>
+  <Card title="Built for agents" icon="robot">
+    Designed around how agents work — discover, inspect, execute. Works with every major framework.
+  </Card>
+  <Card title="Scales to multi-tenant" icon="users">
+    Set `multiTenancy: true` and every user gets their own credentials and isolated data.
+  </Card>
+  <Card title="Zero integration boilerplate" icon="code">
+    Auth, token refresh, webhook routing, and data sync are handled for you.
+  </Card>
+</CardGroup>
+
+## Supported integrations
+
+Slack · Linear · HubSpot · Gmail · Google Calendar · GitHub · Google Drive · Google Sheets · PostHog · Resend · Discord · Notion · Jira · Asana · Stripe · and many more.
+
+See the [Plugins](/plugins/slack) tab for the full list.
+
+## Supported frameworks
+
+Claude Agent SDK · Anthropic SDK · OpenAI Agents · Vercel AI SDK · Mastra · OpenAI
+
+See [MCP Adapters](/mcp-adapters/overview) to connect your framework.

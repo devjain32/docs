@@ -1,0 +1,145 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "name": "Corsair",
+  "theme": "luma",
+  "favicon": "https://media.brand.dev/8ed05e1e-f117-4b64-9e04-53df4f1c0aa9.png",
+  "colors": {
+    "primary": "#2d7387",
+    "light": "#95cbcf"
+  },
+  "appearance": {
+    "default": "dark"
+  },
+  "navbar": {
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/corsair-dev/corsair"
+    }
+  },
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Docs",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quick-start",
+              "installation"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/integrations",
+              "concepts/auth",
+              "concepts/database",
+              "concepts/webhooks",
+              "concepts/hooks",
+              "concepts/multi-tenancy"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/webhooks",
+              "guides/workflows",
+              "guides/dashboard",
+              "guides/plugin-credentials",
+              "guides/create-your-own-plugin"
+            ]
+          },
+          {
+            "group": "MCP Adapters",
+            "pages": [
+              "mcp-adapters/overview",
+              "mcp-adapters/anthropic-sdk",
+              "mcp-adapters/claude-sdk",
+              "mcp-adapters/openai-agents",
+              "mcp-adapters/vercel-ai",
+              "mcp-adapters/mastra",
+              "mcp-adapters/openai"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Plugins",
+        "groups": [
+          {
+            "group": "Communication",
+            "pages": [
+              "plugins/slack",
+              "plugins/discord",
+              "plugins/telegram",
+              "plugins/gmail",
+              "plugins/outlook"
+            ]
+          },
+          {
+            "group": "Project Management",
+            "pages": [
+              "plugins/linear",
+              "plugins/github",
+              "plugins/jira",
+              "plugins/asana",
+              "plugins/notion",
+              "plugins/trello",
+              "plugins/monday"
+            ]
+          },
+          {
+            "group": "Google Workspace",
+            "pages": [
+              "plugins/googlecalendar",
+              "plugins/googledrive",
+              "plugins/googlesheets"
+            ]
+          },
+          {
+            "group": "CRM & Marketing",
+            "pages": [
+              "plugins/hubspot",
+              "plugins/intercom",
+              "plugins/typeform",
+              "plugins/resend"
+            ]
+          },
+          {
+            "group": "Analytics & Monitoring",
+            "pages": [
+              "plugins/posthog",
+              "plugins/amplitude",
+              "plugins/sentry",
+              "plugins/grafana",
+              "plugins/pagerduty"
+            ]
+          },
+          {
+            "group": "Productivity & Files",
+            "pages": [
+              "plugins/airtable",
+              "plugins/dropbox",
+              "plugins/onedrive",
+              "plugins/box",
+              "plugins/todoist",
+              "plugins/calendly",
+              "plugins/cal",
+              "plugins/zoom"
+            ]
+          },
+          {
+            "group": "Developer Tools",
+            "pages": [
+              "plugins/stripe",
+              "plugins/tavily",
+              "plugins/exa",
+              "plugins/hackernews"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

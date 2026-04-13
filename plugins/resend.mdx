@@ -1,0 +1,264 @@
+---
+title: "Resend plugin: send emails and manage domains"
+description: "Connect Resend to Corsair. Send transactional emails, list messages, manage domains, and handle delivery events via webhooks. Requires a Resend API key."
+---
+
+The Resend plugin lets your Corsair agent send transactional and notification emails through Resend. You can send messages with HTML or plain-text content, manage sending domains, and receive real-time delivery events — including opens, clicks, bounces, and complaints — via webhooks.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/resend
+```
+```bash pnpm
+pnpm install @corsair-dev/resend
+```
+```bash yarn
+yarn add @corsair-dev/resend
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { resend } from "@corsair-dev/resend";
+
+export const corsair = createCorsair({
+  plugins: [resend()],
+});
+```
+
+You can also supply the API key directly in the plugin configuration:
+
+```ts title="corsair.ts"
+resend({
+  authType: "api_key",
+  key: process.env.RESEND_API_KEY,
+  webhookSecret: process.env.RESEND_WEBHOOK_SECRET,
+})
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Authentication method. Defaults to `'api_key'` |
+| `key` | `string` | API key. If omitted, the key is read from the database |
+| `webhookSecret` | `string` | Signing secret for verifying incoming webhook payloads |
+| `hooks` | `object` | Per-endpoint hooks for custom logic |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handler overrides |
+
+## Credentials
+
+<Steps>
+  <Step title="Create a Resend API key">
+    Log in to [resend.com](https://resend.com), navigate to **API Keys**, and click **Create API Key**. Copy the key immediately — it is only shown once.
+  </Step>
+  <Step title="Store the API key">
+    The preferred method is to store it via the keys API:
+
+    ```ts
+    await corsair
+      .withTenant("default")
+      .resend.keys.setApiKey("your-api-key");
+    ```
+
+    Alternatively, set it with the CLI:
+
+    ```bash
+    pnpm corsair setup --resend api_key=your-api-key
+    ```
+  </Step>
+</Steps>
+
+**Webhook secret (optional)**
+
+In your Resend dashboard, go to **Webhooks**, click **Add Webhook**, configure your endpoint URL and desired events, then copy the **Signing Secret**:
+
+```ts
+await corsair
+  .withTenant("default")
+  .resend.keys.setWebhookSignature("your-webhook-secret");
+```
+
+| Credential | Required for | Where to find |
+|------------|-------------|---------------|
+| API Key | API calls | Dashboard → API Keys |
+| Webhook Secret | Webhook verification | Dashboard → Webhooks → Signing Secret |
+
+## API reference
+
+### Emails
+
+**Send an email**
+
+```ts
+const email = await corsair.resend.api.emails.send({
+  from: "onboarding@yourapp.com",
+  to: "user@example.com",
+  subject: "Welcome to the platform",
+  html: "<p>Thanks for signing up!</p>",
+  text: "Thanks for signing up!",
+});
+```
+
+**Get a sent email**
+
+```ts
+const email = await corsair.resend.api.emails.get({ id: "email-id" });
+```
+
+**List sent emails**
+
+```ts
+const emails = await corsair.resend.api.emails.list({ limit: 25 });
+```
+
+### Domains
+
+**Create a domain**
+
+```ts
+const domain = await corsair.resend.api.domains.create({
+  name: "mail.yourapp.com",
+  region: "us-east-1",
+});
+```
+
+**Verify a domain**
+
+```ts
+await corsair.resend.api.domains.verify({ id: "domain-id" });
+```
+
+**List domains**
+
+```ts
+const domains = await corsair.resend.api.domains.list({ limit: 10 });
+```
+
+**Delete a domain**
+
+```ts
+await corsair.resend.api.domains.delete({ id: "domain-id" });
+```
+
+## Database
+
+The plugin caches email and domain records locally for fast queries.
+
+**Synced entities:** `emails`, `domains`
+
+**Query emails**
+
+```ts
+const emails = await corsair.resend.db.emails.search({
+  data: { from: "onboarding@yourapp.com" },
+});
+```
+
+**Emails schema**
+
+```ts
+{
+  id: string;
+  from: string;
+  to: string[];
+  subject?: string;
+  created_at?: Date | null;
+}
+```
+
+**Query domains**
+
+```ts
+// Find verified domains
+const verified = await corsair.resend.db.domains.search({
+  data: { status: "verified" },
+});
+```
+
+**Domains schema**
+
+```ts
+{
+  id: string;
+  name: string;
+  status: "not_started" | "validation" | "scheduled" | "ready"
+        | "error" | "verified" | "pending" | "failed";
+  created_at?: Date | null;
+  region?: string;
+}
+```
+
+## Webhooks
+
+The plugin processes Resend webhook events automatically. Register your webhook route:
+
+```ts title="app/api/webhook/route.ts"
+import { processWebhook } from "corsair";
+import { corsair } from "@/server/corsair";
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+Point your Resend webhook to `https://your-domain.com/api/webhook`.
+
+### Available events
+
+| Event | Description |
+|-------|-------------|
+| `emails.sent` | Email was sent |
+| `emails.delivered` | Email was delivered to the recipient |
+| `emails.bounced` | Email bounced |
+| `emails.opened` | Recipient opened the email |
+| `emails.clicked` | Recipient clicked a link |
+| `emails.complained` | Recipient marked the email as spam |
+| `emails.failed` | Email failed to send |
+| `emails.received` | Inbound email was received |
+| `domains.created` | A sending domain was created |
+| `domains.updated` | A sending domain was updated |
+
+```ts title="corsair.ts"
+resend({
+  webhookHooks: {
+    emails: {
+      bounced: {
+        after: async (ctx, result) => {
+          console.log("Email bounced:", result.data);
+        },
+      },
+      opened: {
+        after: async (ctx, result) => {
+          console.log("Email opened:", result.data);
+        },
+      },
+    },
+  },
+})
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="HubSpot plugin" icon="users" href="/plugins/hubspot">
+    Sync email activity back to HubSpot CRM contacts.
+  </Card>
+  <Card title="PostHog plugin" icon="chart-bar" href="/plugins/posthog">
+    Track email engagement events in PostHog.
+  </Card>
+  <Card title="Webhooks" icon="webhook" href="/concepts/webhooks">
+    Understand how Corsair routes and verifies incoming webhooks.
+  </Card>
+  <Card title="Authentication" icon="key" href="/concepts/auth">
+    Learn how Corsair manages API keys.
+  </Card>
+</CardGroup>

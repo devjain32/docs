@@ -1,0 +1,191 @@
+---
+title: "Tavily plugin: AI-powered web search for AI agents"
+description: "Connect your AI agent to Tavily to run AI-powered web searches with optional answers, news filtering, domain targeting, and time-range constraints."
+---
+
+The Tavily plugin gives your application access to Tavily's AI-powered search engine. You can run basic or advanced web searches, request AI-generated answers alongside results, filter by topic and time range, and restrict or exclude specific domains. Tavily is a request/response API — results are returned directly and are not stored locally.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/tavily
+```
+```bash pnpm
+pnpm install @corsair-dev/tavily
+```
+```bash yarn
+yarn add @corsair-dev/tavily
+```
+</CodeGroup>
+
+## Configuration
+
+Add the Tavily plugin to your `createCorsair()` call:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { tavily } from "@corsair-dev/tavily";
+
+export const corsair = createCorsair({
+  plugins: [
+    tavily({
+      key: process.env.TAVILY_API_KEY,
+    }),
+  ],
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Authentication method (defaults to `'api_key'`) |
+| `key` | `string` | Tavily API key. Uses stored credentials if omitted. |
+| `hooks` | `object` | Lifecycle hooks to run before or after searches |
+| `errorHandlers` | `object` | Custom error handling logic |
+| `permissions` | `object` | Permission configuration for AI agent access |
+
+### Using hooks
+
+```ts title="corsair.ts"
+tavily({
+  hooks: {
+    search: {
+      before: async (ctx, input) => {
+        console.log("Searching for:", input.query);
+        return { ctx, input };
+      },
+    },
+  },
+})
+```
+
+## Credentials
+
+The Tavily plugin uses an API key for authentication.
+
+<Steps>
+  <Step title="Create a Tavily account">
+    Go to [app.tavily.com](https://app.tavily.com) and sign up or log in.
+  </Step>
+  <Step title="Get your API key">
+    From the dashboard, copy your API key from the **API Keys** section.
+  </Step>
+  <Step title="Store the key">
+    ```bash
+    pnpm corsair setup --tavily api_key=your-api-key
+    ```
+  </Step>
+</Steps>
+
+## API Reference
+
+### `search`
+
+Run an AI-powered web search. This is the single endpoint provided by the Tavily plugin.
+
+```ts
+const results = await corsair.tavily.api.search({
+  query: "TypeScript best practices 2024",
+});
+```
+
+**Parameters:**
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `query` | `string` | Yes | Search query |
+| `search_depth` | `string` | No | `basic` (default) or `advanced` for deeper crawling |
+| `topic` | `string` | No | `general` (default) or `news` |
+| `max_results` | `number` | No | Max results to return (1–20, default: 5) |
+| `include_answer` | `boolean \| string` | No | Include AI-generated answer (`true`, `false`, `basic`, or `advanced`) |
+| `include_raw_content` | `boolean \| string` | No | Include raw page content |
+| `include_images` | `boolean` | No | Include image results |
+| `include_domains` | `string[]` | No | Only return results from these domains |
+| `exclude_domains` | `string[]` | No | Exclude results from these domains |
+| `time_range` | `string` | No | Filter by time: `day`, `week`, `month`, or `year` |
+
+**Response shape:**
+
+```ts
+{
+  query: string;
+  answer?: string;        // AI-generated answer (when requested)
+  results: Array<{
+    title: string;
+    url: string;
+    content: string;      // Extracted page content
+    score: number;        // Relevance score
+    published_date?: string;
+  }>;
+  images?: Array<{
+    url: string;
+    description?: string;
+  }>;
+  response_time: number;
+}
+```
+
+**Advanced search with AI answer:**
+
+```ts
+const result = await corsair.tavily.api.search({
+  query: "How does React Server Components work?",
+  search_depth: "advanced",
+  include_answer: true,
+  max_results: 10,
+});
+
+console.log("Answer:", result.data.answer);
+console.log("Sources:", result.data.results.map(r => r.url));
+```
+
+**News search with time filter:**
+
+```ts
+const news = await corsair.tavily.api.search({
+  query: "AI funding news",
+  topic: "news",
+  time_range: "week",
+  max_results: 10,
+});
+```
+
+**Domain-restricted search:**
+
+```ts
+const docs = await corsair.tavily.api.search({
+  query: "useState hook documentation",
+  include_domains: ["react.dev", "developer.mozilla.org"],
+});
+```
+
+<Note>
+Tavily is a stateless API. Search results are returned directly and are not cached in the Corsair database. If you need to store results for later analysis, save them to your own database after receiving the response.
+</Note>
+
+## Multi-Tenancy
+
+```ts
+const tenant = corsair.withTenant("user-123");
+
+const results = await tenant.tavily.api.search({
+  query: "machine learning news",
+  topic: "news",
+  time_range: "day",
+});
+```
+
+<CardGroup cols={2}>
+  <Card title="Authentication concepts" icon="key" href="/concepts/auth">
+    Learn how Corsair stores and manages API keys.
+  </Card>
+  <Card title="Hooks concepts" icon="code" href="/concepts/hooks">
+    Add before/after logic to any API call with hooks.
+  </Card>
+  <Card title="Webhooks" icon="webhook" href="/guides/webhooks">
+    Set up webhooks to receive real-time events from your integrations.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Isolate credentials and usage per user with withTenant().
+  </Card>
+</CardGroup>

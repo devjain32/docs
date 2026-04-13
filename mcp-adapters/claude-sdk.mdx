@@ -1,0 +1,98 @@
+---
+title: "Use Corsair with the Claude Agent SDK"
+description: "Wire Corsair into the Claude Agent SDK using ClaudeProvider. build() is async and creates an in-process MCP server — no HTTP transport required."
+---
+
+The `ClaudeProvider` adapter integrates Corsair with the `@anthropic-ai/claude-agent-sdk` using an in-process MCP server. Because the Claude Agent SDK is an optional peer dependency that must be dynamically imported, `build()` is async. The result is an array of `SdkMcpToolDefinition` objects that you pass to `createSdkMcpServer`, which gives you an in-process server the agent can use directly — no separate HTTP process needed.
+
+## Install
+
+```bash
+npm install @anthropic-ai/claude-agent-sdk @corsair-dev/mcp
+```
+
+## Usage
+
+<Steps>
+  <Step title="Build the tools">
+    Instantiate `ClaudeProvider` and `await provider.build({ corsair })`. This dynamically imports the Claude Agent SDK and wraps each Corsair tool using the SDK's own `tool()` constructor.
+
+    ```ts title="agent.ts"
+    import { ClaudeProvider } from '@corsair-dev/mcp';
+    import { corsair } from './corsair';
+
+    const provider = new ClaudeProvider();
+    const tools = await provider.build({ corsair }); // async
+    ```
+  </Step>
+  <Step title="Create the in-process MCP server">
+    Pass the tools to `createSdkMcpServer`. This creates an in-process server that the Claude Agent SDK can communicate with directly, without any HTTP transport.
+
+    ```ts title="agent.ts"
+    import { createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk';
+
+    const server = createSdkMcpServer({ name: 'corsair', tools });
+    ```
+  </Step>
+  <Step title="Run the agent with query()">
+    Call `query()` and pass the server in `mcpServers`. Iterate over the resulting async stream and collect the final result.
+
+    ```ts title="agent.ts"
+    import { query } from '@anthropic-ai/claude-agent-sdk';
+
+    const stream = query({
+        prompt: 'List my GitHub repos with the most open issues.',
+        options: {
+            model: 'claude-opus-4-6',
+            mcpServers: { corsair: server },
+        },
+    });
+
+    for await (const event of stream) {
+        if ('result' in event) process.stdout.write(event.result);
+    }
+    ```
+  </Step>
+</Steps>
+
+## Full example
+
+```ts title="agent.ts"
+import { createSdkMcpServer, query } from '@anthropic-ai/claude-agent-sdk';
+import { ClaudeProvider } from '@corsair-dev/mcp';
+import { corsair } from './corsair';
+
+const provider = new ClaudeProvider();
+const tools = await provider.build({ corsair }); // async
+const server = createSdkMcpServer({ name: 'corsair', tools });
+
+const stream = query({
+    prompt: 'List my GitHub repos with the most open issues.',
+    options: {
+        model: 'claude-opus-4-6',
+        mcpServers: { corsair: server },
+    },
+});
+
+for await (const event of stream) {
+    if ('result' in event) process.stdout.write(event.result);
+}
+```
+
+## How tools are built
+
+Internally, `ClaudeProvider.build()` calls the Claude Agent SDK's own `tool()` constructor for each of the four Corsair tools, passing the raw Zod shape directly:
+
+```ts
+tool(def.name, def.description, def.shape, def.handler)
+```
+
+This means the SDK owns schema validation and tool dispatch — Corsair simply provides the definitions.
+
+<Note>
+  `build()` is **async**. Always `await` it before passing the result to `createSdkMcpServer`.
+</Note>
+
+<Tip>
+  The in-process MCP server runs inside your Node.js process. You do not need to start a separate server or manage HTTP connections. This makes it a great fit for scripts, CLIs, and serverless functions where you want a minimal operational footprint.
+</Tip>

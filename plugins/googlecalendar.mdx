@@ -1,0 +1,243 @@
+---
+title: "Google Calendar plugin: manage events and availability"
+description: "Connect Google Calendar to Corsair. Create, update, and delete events, check free/busy availability, and react to calendar changes in real time via webhooks."
+---
+
+The Google Calendar plugin gives your Corsair agent full access to a user's Google Calendar. You can create and update events, query a date range, check availability across calendars, and handle real-time push notifications when events change.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/googlecalendar
+```
+```bash pnpm
+pnpm install @corsair-dev/googlecalendar
+```
+```bash yarn
+yarn add @corsair-dev/googlecalendar
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { googlecalendar } from "@corsair-dev/googlecalendar";
+
+export const corsair = createCorsair({
+  plugins: [
+    googlecalendar({
+      authType: "oauth_2",
+    }),
+  ],
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'oauth_2'` | Authentication method. Defaults to `'oauth_2'` |
+| `credentials` | `object` | OAuth credentials (`clientId`, `clientSecret`) |
+| `hooks` | `object` | Per-endpoint hooks for custom logic |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+
+## Credentials
+
+The plugin authenticates exclusively via OAuth 2.0. You need a Google Cloud project with the Calendar API enabled.
+
+<Steps>
+  <Step title="Create a Google Cloud project">
+    Go to [Google Cloud Console](https://console.cloud.google.com/), click **Select a project → New Project**, and create a project.
+  </Step>
+  <Step title="Enable the Google Calendar API">
+    Navigate to **APIs & Services → Library**, search for **Google Calendar API**, and click **Enable**.
+  </Step>
+  <Step title="Create OAuth 2.0 credentials">
+    Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**. Configure the OAuth consent screen, add the scope `https://www.googleapis.com/auth/calendar`, and select **Web application**. Add your redirect URI (e.g. `https://yourapp.com/auth/googlecalendar/callback`). Copy the **Client ID** and **Client Secret**.
+  </Step>
+  <Step title="Store credentials and run the OAuth flow">
+    ```bash
+    pnpm corsair setup --googlecalendar client_id=your-client-id client_secret=your-client-secret
+    pnpm corsair auth --plugin=googlecalendar
+    ```
+    Open the printed authorization URL in a browser. After you approve, tokens are saved automatically.
+  </Step>
+</Steps>
+
+| Credential | Required for | Where to find |
+|------------|-------------|---------------|
+| Client ID | OAuth 2.0 | Cloud Console → APIs & Services → Credentials |
+| Client Secret | OAuth 2.0 | Cloud Console → APIs & Services → Credentials |
+| Access Token | OAuth 2.0 | Obtained automatically after OAuth flow |
+| Refresh Token | OAuth 2.0 | Obtained automatically after OAuth flow |
+
+## API reference
+
+### Events
+
+**Create an event**
+
+```ts
+const event = await corsair.googlecalendar.api.events.create({
+  calendarId: "primary",
+  event: {
+    summary: "Team standup",
+    start: { dateTime: "2024-06-01T09:00:00", timeZone: "America/New_York" },
+    end:   { dateTime: "2024-06-01T09:30:00", timeZone: "America/New_York" },
+  },
+});
+```
+
+**List events in a time range**
+
+```ts
+const events = await corsair.googlecalendar.api.events.getMany({
+  calendarId: "primary",
+  timeMin: "2024-06-01T00:00:00Z",
+  timeMax: "2024-06-30T23:59:59Z",
+  singleEvents: true,
+  orderBy: "startTime",
+});
+```
+
+**Get a single event**
+
+```ts
+const event = await corsair.googlecalendar.api.events.get({
+  calendarId: "primary",
+  id: "event-id",
+});
+```
+
+**Update an event**
+
+```ts
+await corsair.googlecalendar.api.events.update({
+  calendarId: "primary",
+  id: "event-id",
+  event: { summary: "Updated standup" },
+});
+```
+
+**Delete an event**
+
+```ts
+await corsair.googlecalendar.api.events.delete({
+  calendarId: "primary",
+  id: "event-id",
+});
+```
+
+### Calendar availability
+
+**Get free/busy information**
+
+```ts
+const availability = await corsair.googlecalendar.api.calendar.getAvailability({
+  timeMin: "2024-06-01T00:00:00Z",
+  timeMax: "2024-06-01T23:59:59Z",
+  items: [{ id: "primary" }, { id: "other-calendar-id" }],
+});
+```
+
+## Database
+
+The plugin caches calendar data locally so you can query it without hitting the API.
+
+**Synced entities:** `events`, `calendars`
+
+**Query events**
+
+```ts
+// Search by summary
+const events = await corsair.googlecalendar.db.events.search({
+  data: { summary: "standup" },
+});
+
+// Filter by calendar
+const primaryEvents = await corsair.googlecalendar.db.events.search({
+  data: { calendarId: "primary" },
+});
+```
+
+**Events schema**
+
+```ts
+{
+  id: string;
+  status?: "confirmed" | "tentative" | "cancelled";
+  summary?: string;
+  description?: string;
+  location?: string;
+  start?: { date?: string; dateTime?: string; timeZone?: string };
+  end?:   { date?: string; dateTime?: string; timeZone?: string };
+  attendees?: Array<{
+    email?: string;
+    displayName?: string;
+    responseStatus?: "needsAction" | "declined" | "tentative" | "accepted";
+  }>;
+  calendarId?: string;
+  createdAt?: Date;
+}
+```
+
+**Query calendars**
+
+```ts
+const calendars = await corsair.googlecalendar.db.calendars.search({
+  data: { summary: "Work" },
+});
+```
+
+## Webhooks
+
+The plugin processes Google Calendar push notifications automatically. Register your webhook route:
+
+```ts title="app/api/webhook/route.ts"
+import { processWebhook } from "corsair";
+import { corsair } from "@/server/corsair";
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+### `events.onEventChanged`
+
+Fires when a calendar event is created, updated, or deleted.
+
+```ts title="corsair.ts"
+googlecalendar({
+  webhookHooks: {
+    events: {
+      onEventChanged: {
+        after: async (ctx, result) => {
+          console.log("Calendar event changed:", result.data.summary);
+        },
+      },
+    },
+  },
+})
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Google Drive plugin" icon="folder" href="/plugins/googledrive">
+    Read and write files in Google Drive from your agent.
+  </Card>
+  <Card title="Google Sheets plugin" icon="table" href="/plugins/googlesheets">
+    Read and write rows in Google Sheets spreadsheets.
+  </Card>
+  <Card title="Authentication" icon="key" href="/concepts/auth">
+    Learn how Corsair stores and refreshes OAuth tokens.
+  </Card>
+  <Card title="Webhooks" icon="webhook" href="/concepts/webhooks">
+    Understand how Corsair routes and verifies incoming webhooks.
+  </Card>
+</CardGroup>

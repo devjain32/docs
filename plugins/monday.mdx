@@ -1,0 +1,222 @@
+---
+title: "Monday.com plugin: boards, items, and updates"
+description: "Connect your agent to Monday.com. List boards and items, create and update work items, post updates, and sync board data to your local database."
+---
+
+The Monday.com plugin connects your agent or app to Monday.com through its GraphQL API. You can list boards, create and manage items, organize work into groups, and post updates on items. Data is synced locally for fast queries without additional API calls. Personal API token authentication is handled by Corsair.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/monday
+```
+```bash pnpm
+pnpm add @corsair-dev/monday
+```
+```bash yarn
+yarn add @corsair-dev/monday
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```typescript title="corsair.ts"
+import { createCorsair } from 'corsair';
+import { monday } from '@corsair-dev/monday';
+
+export const corsair = createCorsair({
+  plugins: [monday()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+The plugin accepts these options:
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Auth method (default: `'api_key'`) |
+| `key` | `string` | API token — prefer DB storage in production |
+| `webhookSecret` | `string` | Webhook signing secret |
+| `hooks` | `object` | Logic that runs before/after API calls |
+| `webhookHooks` | `object` | Logic that runs before/after webhook events |
+| `errorHandlers` | `object` | Custom error handling per error type |
+
+## Credentials
+
+Monday.com uses a personal API token for authentication.
+
+<Steps>
+  <Step title="Get your personal API token">
+    Log in to [Monday.com](https://monday.com), click your avatar in the top-right corner, go to **Administration → API**, and copy your **Personal API Token v2**.
+  </Step>
+  <Step title="Store the token">
+    ```bash
+    pnpm corsair setup --monday api_key=your-api-token
+    ```
+
+    Verify it was saved:
+
+    ```bash
+    pnpm corsair auth --plugin=monday --credentials
+    ```
+  </Step>
+  <Step title="Add a webhook (optional)">
+    In your Monday.com board, click **Integrations**, search for **Webhooks**, configure the event type and your endpoint URL, and copy the webhook secret:
+
+    ```bash
+    pnpm corsair setup --monday webhook_signature=your-webhook-secret
+    ```
+  </Step>
+</Steps>
+
+## API reference
+
+### Boards
+
+**List boards**
+
+```typescript
+const boards = await corsair.monday.api.boards.list({});
+```
+
+### Items
+
+**List items in a board**
+
+```typescript
+const items = await corsair.monday.api.items.list({
+  boardId: 'board-id',
+});
+```
+
+**Create an item**
+
+```typescript
+await corsair.monday.api.items.create({
+  boardId: 'board-id',
+  groupId: 'group-id',
+  itemName: 'Fix login bug',
+});
+```
+
+### Updates
+
+**Post an update on an item**
+
+```typescript
+await corsair.monday.api.updates.create({
+  itemId: 'item-id',
+  body: 'Status: Investigating. Will update by EOD.',
+});
+```
+
+## Database
+
+Corsair syncs Monday.com data to your local database as you make API calls.
+
+**Synced entities:** `boards`, `items`, `groups`, `users`, `updates`
+
+```typescript
+// Find active boards
+const boards = await corsair.monday.db.boards.search({
+  data: { state: 'active' },
+});
+
+// Find items in a board
+const items = await corsair.monday.db.items.search({
+  data: { boardId: 'board-id' },
+});
+
+// Find items in a specific group
+const groupItems = await corsair.monday.db.items.search({
+  data: { boardId: 'board-id', groupId: 'group-id' },
+});
+
+// Find groups in a board
+const groups = await corsair.monday.db.groups.search({
+  data: { boardId: 'board-id' },
+});
+```
+
+**Boards schema**
+
+```typescript
+{
+  id: string;
+  name: string;
+  description?: string;
+  state?: string;
+  boardKind?: string;        // 'public' | 'private' | 'share'
+  createdAt?: string;
+  updatedAt?: string;
+  workspaceId?: string;
+  ownerId?: string;
+}
+```
+
+**Items schema**
+
+```typescript
+{
+  id: string;
+  name: string;
+  boardId: string;
+  groupId?: string;
+  state?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  creatorId?: string;
+  columnValues?: Record<string, unknown>;
+}
+```
+
+**Groups schema**
+
+```typescript
+{
+  id: string;
+  title: string;
+  boardId: string;
+  color?: string;
+  position?: string;
+  archived?: boolean;
+  deleted?: boolean;
+}
+```
+
+## Multi-tenancy
+
+Scope board access to individual users or organizations:
+
+```typescript
+const tenant = corsair.withTenant('org-123');
+
+const boards = await tenant.monday.api.boards.list({});
+
+const items = await tenant.monday.db.items.search({
+  data: { boardId: 'board-id' },
+});
+```
+
+See [Multi-Tenancy](/concepts/multi-tenancy) for the full setup guide.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Core concepts: auth" icon="key" href="/concepts/auth">
+    How Corsair stores Monday.com API tokens.
+  </Card>
+  <Card title="Core concepts: database" icon="database" href="/concepts/database">
+    Querying synced boards, items, and groups.
+  </Card>
+  <Card title="Core concepts: webhooks" icon="webhook" href="/concepts/webhooks">
+    How webhook routing and verification work.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Connect multiple Monday.com organizations.
+  </Card>
+</CardGroup>

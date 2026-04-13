@@ -1,0 +1,94 @@
+---
+title: "Use Corsair with Mastra agents"
+description: "Wire Corsair into Mastra using MastraProvider. build() is async and returns standard createTool instances ready to pass to any Mastra Agent."
+---
+
+The `MastraProvider` adapter translates Corsair's four tools into standard Mastra `createTool` instances. Because `@mastra/core` is an optional peer dependency that must be dynamically imported, `build()` is async. The returned tools are plain Mastra tool objects — you can pass them to any `Agent` or use them elsewhere in your Mastra application without any special handling.
+
+## Install
+
+```bash
+npm install @mastra/core @ai-sdk/anthropic @corsair-dev/mcp
+```
+
+## Usage
+
+<Steps>
+  <Step title="Build the tools">
+    Instantiate `MastraProvider` and `await provider.build({ corsair })`. The provider dynamically imports `@mastra/core/tools` and uses `createTool` to wrap each Corsair tool definition.
+
+    ```ts title="agent.ts"
+    import { MastraProvider } from '@corsair-dev/mcp';
+    import { corsair } from './corsair';
+
+    const provider = new MastraProvider();
+    const tools = await provider.build({ corsair }); // async
+    ```
+  </Step>
+  <Step title="Create the Mastra agent">
+    Pass the tools to `new Agent()`. Mastra's `Agent` accepts a `tools` object keyed by tool ID, so convert the array with `Object.fromEntries`. Include instructions that guide the model through the Corsair discovery pattern.
+
+    ```ts title="agent.ts"
+    import { Agent } from '@mastra/core/agent';
+    import { anthropic } from '@ai-sdk/anthropic';
+
+    const agent = new Agent({
+        name: 'corsair-agent',
+        model: anthropic('claude-sonnet-4-6'),
+        instructions:
+            'You have access to Corsair tools. Use list_operations to discover available APIs, ' +
+            'get_schema to understand required arguments, and run_script to execute them.',
+        tools: Object.fromEntries(tools.map((t) => [t.id, t])),
+    });
+    ```
+  </Step>
+  <Step title="Generate a response">
+    Call `agent.generate()` with a prompt and read `response.text`.
+
+    ```ts title="agent.ts"
+    const response = await agent.generate('List my GitHub repos with the most open issues.');
+    console.log(response.text);
+    ```
+  </Step>
+</Steps>
+
+## Full example
+
+```ts title="agent.ts"
+import { Agent } from '@mastra/core/agent';
+import { anthropic } from '@ai-sdk/anthropic';
+import { MastraProvider } from '@corsair-dev/mcp';
+import { corsair } from './corsair';
+
+const provider = new MastraProvider();
+const tools = await provider.build({ corsair }); // async
+
+const agent = new Agent({
+    name: 'corsair-agent',
+    model: anthropic('claude-sonnet-4-6'),
+    instructions:
+        'You have access to Corsair tools. Use list_operations to discover available APIs, ' +
+        'get_schema to understand required arguments, and run_script to execute them.',
+    tools: Object.fromEntries(tools.map((t) => [t.id, t])),
+});
+
+const response = await agent.generate('List my GitHub repos with the most open issues.');
+console.log(response.text);
+```
+
+## How tool results are handled
+
+Mastra tools return structured data rather than raw text. The adapter unwraps the MCP response envelope and converts it to the format Mastra expects:
+
+- If the tool succeeds, the adapter parses the text result as JSON. If parsing fails, it returns the raw text string.
+- If the tool returns `isError: true`, the adapter throws an `Error` with the error message — Mastra will surface this to the agent as a tool failure.
+
+This means your agent receives clean, structured data from `run_script` calls rather than raw MCP protocol output.
+
+<Note>
+  `build()` is **async**. Always `await` it before constructing the `Agent`.
+</Note>
+
+<Note>
+  Mastra's `Agent` constructor expects `tools` as a `Record<string, Tool>`, not an array. The `Object.fromEntries(tools.map((t) => [t.id, t]))` pattern converts the array returned by `build()` into the required format.
+</Note>

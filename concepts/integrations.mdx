@@ -1,0 +1,155 @@
+---
+title: "Integrations: One Uniform API Pattern for All Plugins"
+description: "Add Slack, Linear, GitHub, Gmail, and more as plugins. Every integration shares the same call syntax, TypeScript types, and four-table database schema."
+---
+
+Corsair gives you a consistent programming model across every integration. Once you know how to call one plugin, you know how to call all of them — the syntax, typing, and database access patterns are identical regardless of which service you're talking to.
+
+## Adding Integrations
+
+Add plugins to the `plugins` array in your `createCorsair` call. Each plugin is configured independently, and you can add as many as you need:
+
+```ts title="src/server/corsair.ts"
+import { createCorsair } from 'corsair';
+import { slack } from '@corsair-dev/slack';
+import { linear } from '@corsair-dev/linear';
+
+export const corsair = createCorsair({
+    plugins: [
+        slack({
+            authType: 'api_key',
+            credentials: { botToken: process.env.SLACK_BOT_TOKEN },
+        }),
+        linear({
+            authType: 'api_key',
+            credentials: { apiKey: process.env.LINEAR_API_KEY },
+        }),
+    ],
+    database: db,
+    kek: process.env.CORSAIR_KEK!,
+});
+```
+
+Each plugin you add is immediately available on the `corsair` object under its own namespace. There is no additional configuration required outside the `plugins` array.
+
+## Consistent API Syntax
+
+Every integration uses the same call pattern:
+
+```
+corsair.[plugin].api.[resource].[action]()
+```
+
+This means you never need to consult each SDK's unique documentation. If you know the resource and action name, the call looks the same:
+
+```ts title="example.ts"
+// Slack
+await corsair.slack.api.messages.post({
+    channel: 'C01234567',
+    text: 'Hello from Slack!',
+});
+
+// Linear
+await corsair.linear.api.issues.create({
+    title: 'New feature request',
+    teamId: 'TEAM_123',
+});
+
+// GitHub
+await corsair.github.api.repositories.get({
+    owner: 'octocat',
+    repo: 'hello-world',
+});
+```
+
+The structure `corsair.[plugin].api.[resource].[action]()` is the same for every integration. You won't find any plugin that deviates from this pattern.
+
+## TypeScript Types
+
+Every integration is fully typed. Your editor shows available methods, required parameters, and response shapes without any extra type imports:
+
+```ts title="example.ts"
+// TypeScript knows all available endpoints
+corsair.slack.api.channels.create({ name: 'engineering' });
+corsair.slack.api.channels.archive({ channel: 'C01234567' });
+corsair.slack.api.messages.post({ channel: 'C01', text: 'Hi' });
+
+// Response types are inferred automatically
+const channel = await corsair.slack.api.channels.get({ channel: 'C01' });
+console.log(channel.name);       // string
+console.log(channel.is_member);  // boolean
+console.log(channel.num_members); // number
+```
+
+You get autocomplete on plugin names, resource names, action names, arguments, and return values. If you make a typo or pass the wrong type, TypeScript catches it at compile time.
+
+## No Database Bloat
+
+Adding more integrations does not add more database tables. Corsair always uses the same four tables — `corsair_integrations`, `corsair_accounts`, `corsair_entities`, and `corsair_events` — no matter how many plugins you have:
+
+```ts
+plugins: [
+    slack({ ... }),
+    linear({ ... }),
+    github({ ... }),
+    gmail({ ... }),
+    // 100 more integrations — still just 4 tables
+]
+```
+
+This keeps your schema predictable and your database easy to inspect. See [Database](/concepts/database) for the full table reference.
+
+## Querying Cached Data
+
+In addition to live API calls, each plugin exposes a `db` namespace for querying data that Corsair has already fetched and stored locally:
+
+```
+corsair.[plugin].db.[resource].[method]()
+```
+
+```ts title="example.ts"
+// Live API call — hits the GitHub API
+const repo = await corsair.github.api.repositories.get({
+    owner: 'octocat',
+    repo: 'hello-world',
+});
+
+// Database query — instant, no network request
+const repos = await corsair.github.db.repositories.search({});
+const withIssues = repos.filter(r => Number(r.data?.openIssuesCount ?? 0) > 0);
+```
+
+This is useful when you want to query your data without incurring API rate limits or latency on every request.
+
+## Available Integrations
+
+Corsair supports a growing list of integrations:
+
+<CardGroup cols={2}>
+  <Card title="Slack" icon="slack">
+    Channels, messages, users, reactions, files
+  </Card>
+  <Card title="Linear" icon="circle-dot">
+    Issues, projects, comments, teams
+  </Card>
+  <Card title="GitHub" icon="github">
+    Repositories, issues, pull requests, actions
+  </Card>
+  <Card title="Gmail" icon="envelope">
+    Messages, threads, labels, drafts
+  </Card>
+</CardGroup>
+
+Check the Plugins section for the full list of supported integrations and their available endpoints.
+
+## Custom Integrations
+
+If you need an integration that doesn't exist yet, you can build a custom plugin. The process takes less than 10 minutes and follows the same structure as the built-in plugins. See the Creating Custom Integrations guide for a step-by-step walkthrough.
+
+## Missing an Endpoint?
+
+If an existing integration is missing a specific endpoint you need, open an issue on the Corsair GitHub repository and it will be added as soon as possible.
+
+<Note>
+If you find yourself calling the same integration in different ways across your codebase, consider using [Hooks](/concepts/hooks) to centralize logic like logging, validation, and notifications.
+</Note>

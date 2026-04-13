@@ -1,0 +1,338 @@
+---
+title: "Linear plugin: issues, projects, and team tracking"
+description: "Connect your agent to Linear. Create and update issues, manage projects and teams, add comments, and react to issue changes in real time via webhooks."
+---
+
+The Linear plugin gives your agent or app full access to a Linear workspace. You can create, update, and delete issues and projects, list teams, manage comments, and respond to real-time events when issues change state — all through Linear's GraphQL API with a clean typed interface.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/linear
+```
+```bash pnpm
+pnpm add @corsair-dev/linear
+```
+```bash yarn
+yarn add @corsair-dev/linear
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```typescript title="corsair.ts"
+import { createCorsair } from 'corsair';
+import { linear } from '@corsair-dev/linear';
+
+export const corsair = createCorsair({
+  plugins: [linear()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+The plugin accepts these options:
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Auth method (default: `'api_key'`) |
+| `key` | `string` | API key — prefer DB storage in production |
+| `hooks` | `object` | Logic that runs before/after API calls |
+| `webhookHooks` | `object` | Logic that runs before/after webhook events |
+| `errorHandlers` | `object` | Custom error handling per error type |
+
+## Credentials
+
+Linear uses personal API key authentication.
+
+<Steps>
+  <Step title="Generate an API key">
+    Go to [linear.app/settings/api](https://linear.app/settings/api), navigate to **Personal API keys**, and click **Create API key**. Give it a name and copy the key immediately — you won't be able to see it again.
+  </Step>
+  <Step title="Store the key">
+    ```bash
+    pnpm corsair setup --linear api_key=your-api-key
+    ```
+  </Step>
+  <Step title="Add a webhook (optional)">
+    To receive real-time events, go to **Settings → API → Webhooks**, click **Create Webhook**, enter your endpoint URL (e.g., `https://yourapp.com/api/webhook`), select the resource types (Issues, Comments, Projects), and copy the **Signing Secret**.
+
+    ```bash
+    pnpm corsair setup --linear webhook_signature=your-webhook-secret
+    ```
+  </Step>
+</Steps>
+
+## API reference
+
+### Issues
+
+**Create an issue**
+
+```typescript
+const issue = await corsair.linear.api.issues.create({
+  title: 'Bug: Login form not responding',
+  description: 'Users report the login form freezes on submit.',
+  teamId: 'team-id',
+  priority: 2,         // 1=Urgent, 2=High, 3=Medium, 4=Low
+  assigneeId: 'user-id',
+});
+```
+
+**List issues**
+
+```typescript
+const result = await corsair.linear.api.issues.list({
+  teamId: 'team-id',
+  first: 50,
+});
+// result.nodes — array of issues
+// result.pageInfo — cursor for pagination
+```
+
+**Get an issue**
+
+```typescript
+const issue = await corsair.linear.api.issues.get({ id: 'issue-id' });
+```
+
+**Update an issue**
+
+```typescript
+const updated = await corsair.linear.api.issues.update({
+  id: 'issue-id',
+  input: {
+    title: 'Updated title',
+    priority: 1,
+    stateId: 'completed-state-id',
+  },
+});
+```
+
+**Delete an issue**
+
+```typescript
+await corsair.linear.api.issues.delete({ id: 'issue-id' });
+```
+
+### Projects
+
+**Create a project**
+
+```typescript
+const project = await corsair.linear.api.projects.create({
+  name: 'Q1 2024 Roadmap',
+  description: 'Goals and initiatives for Q1',
+  teamIds: ['team-id'],
+  state: 'started',
+  targetDate: '2024-03-31',
+});
+```
+
+**Update a project**
+
+```typescript
+await corsair.linear.api.projects.update({
+  id: 'project-id',
+  input: { state: 'completed' },
+});
+```
+
+### Teams
+
+**List teams**
+
+```typescript
+const result = await corsair.linear.api.teams.list({ first: 50 });
+```
+
+**Get a team**
+
+```typescript
+const team = await corsair.linear.api.teams.get({ id: 'team-id' });
+```
+
+### Comments
+
+**Add a comment**
+
+```typescript
+const comment = await corsair.linear.api.comments.create({
+  issueId: 'issue-id',
+  body: 'Investigated and reproduced. Fix in progress.',
+});
+```
+
+**List comments on an issue**
+
+```typescript
+const result = await corsair.linear.api.comments.list({
+  issueId: 'issue-id',
+  first: 50,
+});
+```
+
+**Priority values**
+
+| Value | Meaning |
+|-------|---------|
+| `0` | No priority |
+| `1` | Urgent |
+| `2` | High |
+| `3` | Medium |
+| `4` | Low |
+
+## Database
+
+Corsair syncs Linear data to your local database whenever you make API calls. Query it without additional round-trips to the Linear API.
+
+**Synced entities:** `issues`, `projects`, `teams`, `comments`, `users`
+
+```typescript
+// Find issues by team
+const teamIssues = await corsair.linear.db.issues.search({
+  data: { teamId: 'team-id' },
+});
+
+// Find urgent issues
+const urgent = await corsair.linear.db.issues.search({
+  data: { priority: 1 },
+});
+
+// Find issues assigned to a user
+const myIssues = await corsair.linear.db.issues.search({
+  data: { assigneeId: 'user-id' },
+});
+
+// Find issues in a project
+const projectIssues = await corsair.linear.db.issues.search({
+  data: { projectId: 'project-id' },
+});
+
+// Find active projects
+const active = await corsair.linear.db.projects.search({
+  data: { state: 'started' },
+});
+
+// Get a specific issue by Linear ID
+const issue = await corsair.linear.db.issues.getByEntityId('issue-id');
+```
+
+<Tip>
+Query the database first, then sync from the API only when the data might be stale. This avoids unnecessary GraphQL calls and keeps your agent fast.
+</Tip>
+
+## Webhooks
+
+Linear sends real-time events when issues, projects, or comments are created, updated, or deleted.
+
+**Webhook endpoint**
+
+```typescript title="app/api/webhook/route.ts"
+import { processWebhook } from 'corsair';
+import { corsair } from '@/server/corsair';
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+**Handle issue events**
+
+```typescript title="corsair.ts"
+linear({
+  webhookHooks: {
+    issues: {
+      create: {
+        after: async (ctx, result) => {
+          if (result.data.priority <= 2) {
+            await inngest.send({
+              name: 'linear/high-priority-issue',
+              data: { tenantId: ctx.tenantId, issue: result.data },
+            });
+          }
+        },
+      },
+      update: {
+        after: async (ctx, result) => {
+          // Check what actually changed
+          if (result.updatedFrom?.stateId !== result.data.stateId) {
+            await inngest.send({
+              name: 'linear/issue-state-changed',
+              data: {
+                tenantId: ctx.tenantId,
+                issueId: result.data.id,
+                fromState: result.updatedFrom?.stateId,
+                toState: result.data.stateId,
+              },
+            });
+          }
+        },
+      },
+      remove: {
+        after: async (ctx, result) => {
+          await inngest.send({
+            name: 'linear/issue-deleted',
+            data: { tenantId: ctx.tenantId, issueId: result.data.id },
+          });
+        },
+      },
+    },
+    projects: {
+      update: {
+        after: async (ctx, result) => {
+          if (result.data.state === 'completed' &&
+              result.updatedFrom?.state !== 'completed') {
+            await inngest.send({
+              name: 'linear/project-completed',
+              data: { tenantId: ctx.tenantId, project: result.data },
+            });
+          }
+        },
+      },
+    },
+  },
+})
+```
+
+**Available webhook events**
+
+| Event | Trigger |
+|-------|---------|
+| `issues.create` | New issue created |
+| `issues.update` | Issue fields or state changed |
+| `issues.remove` | Issue deleted |
+| `projects.create` | New project created |
+| `projects.update` | Project state or fields changed |
+| `projects.remove` | Project deleted |
+| `comments.create` | Comment added to an issue |
+| `comments.update` | Comment edited |
+| `comments.remove` | Comment deleted |
+
+<Note>
+Use an event queue like Inngest for any work you do inside webhook hooks. Don't call other Corsair API methods directly inside a hook.
+</Note>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Core concepts: auth" icon="key" href="/concepts/auth">
+    How Corsair stores and manages API keys.
+  </Card>
+  <Card title="Core concepts: webhooks" icon="webhook" href="/concepts/webhooks">
+    How webhook routing and signature verification work.
+  </Card>
+  <Card title="Core concepts: database" icon="database" href="/concepts/database">
+    Querying synced issues and project data.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Connect multiple Linear workspaces in one app.
+  </Card>
+</CardGroup>

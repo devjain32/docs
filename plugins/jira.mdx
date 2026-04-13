@@ -1,0 +1,223 @@
+---
+title: "Jira plugin: issues, projects, and sprints"
+description: "Connect your agent to Jira. Search and create issues with JQL, manage projects and sprints, add comments, and sync issue data to your local database."
+---
+
+The Jira plugin connects your agent or app to Jira Cloud through the Atlassian REST API. You can search issues using JQL, create and update issues, add comments, list projects, query sprint contents, and cache everything locally for fast queries. API token authentication is handled by Corsair.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/jira
+```
+```bash pnpm
+pnpm add @corsair-dev/jira
+```
+```bash yarn
+yarn add @corsair-dev/jira
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```typescript title="corsair.ts"
+import { createCorsair } from 'corsair';
+import { jira } from '@corsair-dev/jira';
+
+export const corsair = createCorsair({
+  plugins: [jira()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+The plugin accepts these options:
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Auth method (default: `'api_key'`) |
+| `key` | `string` | API token — prefer DB storage in production |
+| `webhookSecret` | `string` | Webhook signing secret |
+| `hooks` | `object` | Logic that runs before/after API calls |
+| `webhookHooks` | `object` | Logic that runs before/after webhook events |
+| `errorHandlers` | `object` | Custom error handling per error type |
+
+## Credentials
+
+Jira uses Atlassian API token authentication.
+
+<Steps>
+  <Step title="Create an API token">
+    Log in to [id.atlassian.com/manage-profile/security/api-tokens](https://id.atlassian.com/manage-profile/security/api-tokens), click **Create API token**, give it a label (e.g., "Corsair Integration"), and click **Create**. Copy the token immediately.
+  </Step>
+  <Step title="Store the token">
+    ```bash
+    pnpm corsair setup --jira api_key=your-api-token
+    ```
+  </Step>
+  <Step title="Add a webhook (optional)">
+    In Jira, go to **Settings → System → WebHooks**, click **Create a WebHook**, enter your endpoint URL, and select the events you want. Copy the signing secret if provided:
+
+    ```bash
+    pnpm corsair setup --jira webhook_signature=your-webhook-secret
+    ```
+  </Step>
+</Steps>
+
+<Note>
+The Jira plugin uses Basic Auth with your email address and API token. Your Jira Cloud URL (e.g., `https://yourcompany.atlassian.net`) may also be required depending on your plugin configuration.
+</Note>
+
+## API reference
+
+### Issues
+
+**Search issues with JQL**
+
+```typescript
+const issues = await corsair.jira.api.issues.search({
+  jql: "project = MYPROJ AND status = 'In Progress' ORDER BY priority DESC",
+});
+```
+
+**Create an issue**
+
+```typescript
+await corsair.jira.api.issues.create({
+  fields: {
+    project: { key: 'MYPROJ' },
+    summary: 'Fix login bug',
+    issuetype: { name: 'Bug' },
+    priority: { name: 'High' },
+  },
+});
+```
+
+**Get sprint issues**
+
+```typescript
+const sprintIssues = await corsair.jira.api.sprints.getIssues({
+  sprintId: 'sprint-id',
+});
+```
+
+### Comments
+
+**Add a comment**
+
+```typescript
+await corsair.jira.api.comments.add({
+  issueIdOrKey: 'MYPROJ-123',
+  body: 'Investigating the issue now. Will update by EOD.',
+});
+```
+
+### Projects
+
+**List projects**
+
+```typescript
+const projects = await corsair.jira.api.projects.list({});
+```
+
+## Database
+
+Corsair syncs Jira data to your local database as you make API calls.
+
+**Synced entities:** `issues`, `projects`, `sprints`, `users`, `comments`
+
+```typescript
+// Find issues by project
+const issues = await corsair.jira.db.issues.search({
+  data: { project: 'MYPROJ' },
+});
+
+// Find in-progress issues
+const inProgress = await corsair.jira.db.issues.search({
+  data: { status: 'In Progress' },
+});
+
+// Find issues assigned to a user
+const assigned = await corsair.jira.db.issues.search({
+  data: { assigneeId: 'user-id' },
+});
+
+// Find a project by key
+const project = await corsair.jira.db.projects.search({
+  data: { key: 'MYPROJ' },
+});
+```
+
+**Issues schema**
+
+```typescript
+{
+  id: string;
+  key: string;              // e.g., "MYPROJ-123"
+  summary?: string;
+  description?: string;
+  status?: string;
+  priority?: string;
+  issuetype?: string;
+  project?: string;
+  assigneeId?: string;
+  reporterId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  resolvedAt?: string;
+  labels?: string[];
+  storyPoints?: number;
+  sprint?: string;
+}
+```
+
+**Projects schema**
+
+```typescript
+{
+  id: string;
+  key: string;
+  name: string;
+  projectTypeKey?: string;  // 'software' | 'business' | 'service_desk'
+  description?: string;
+  leadId?: string;
+}
+```
+
+## Multi-tenancy
+
+Scope calls to different Jira workspaces by tenant:
+
+```typescript
+const tenant = corsair.withTenant('workspace-123');
+
+const issues = await tenant.jira.api.issues.search({
+  jql: 'assignee = currentUser()',
+});
+
+const cached = await tenant.jira.db.issues.search({
+  data: { project: 'MYPROJ' },
+});
+```
+
+See [Multi-Tenancy](/concepts/multi-tenancy) for the full setup guide.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Core concepts: auth" icon="key" href="/concepts/auth">
+    How Corsair stores Atlassian API tokens.
+  </Card>
+  <Card title="Core concepts: database" icon="database" href="/concepts/database">
+    Querying synced issues and project data.
+  </Card>
+  <Card title="Core concepts: webhooks" icon="webhook" href="/concepts/webhooks">
+    How webhook routing and verification work.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Connect multiple Jira workspaces in one app.
+  </Card>
+</CardGroup>

@@ -1,0 +1,200 @@
+---
+title: "Set up webhooks to receive real-time events"
+description: "Learn how to expose a local endpoint, create a single Corsair webhook route, and register GitHub and Slack webhooks in three steps."
+---
+
+Webhooks let external services push events to you the moment something happens — a GitHub star, a Slack message, a pull request merged. You expose one endpoint. Corsair verifies the signature, identifies the plugin, and calls your handler. You never write routing logic.
+
+The three-step process is: expose a public URL with ngrok, create the webhook endpoint in your server, then register and react to events for each service.
+
+<Steps>
+
+<Step title="Expose a public URL">
+
+GitHub and Slack can't reach `localhost`. Use ngrok to tunnel your local server to a public URL:
+
+```bash
+# Install ngrok — https://ngrok.com/download
+ngrok http 3000
+```
+
+You'll get a URL like `https://abc123.ngrok-free.app`. Copy it — you'll use it when registering webhooks in the next step.
+
+<Note>
+Free ngrok accounts get a random URL every time you restart the tunnel, which means you'd have to re-register your webhooks each time. Claim a **free static domain** at [dashboard.ngrok.com/domains](https://dashboard.ngrok.com/domains) so your URL never changes.
+</Note>
+
+</Step>
+
+<Step title="Create the webhook endpoint">
+
+Add one route to your server. All plugins share this single URL — Corsair figures out which plugin sent each request automatically:
+
+```ts title="app/api/webhook/route.ts"
+import { processWebhook } from 'corsair';
+import type { NextRequest } from 'next/server';
+import { NextResponse } from 'next/server';
+import { corsair } from '@/server/corsair';
+
+export async function POST(request: NextRequest) {
+    const headers: Record<string, string> = {};
+    request.headers.forEach((value, key) => { headers[key] = value; });
+
+    const body = request.headers.get('content-type')?.includes('application/json')
+        ? await request.json()
+        : await request.text();
+
+    // Include tenantId if you're using multi-tenancy
+    const tenantId = new URL(request.url).searchParams.get('tenantId') ?? undefined;
+
+    const result = await processWebhook(corsair, headers, body, { tenantId });
+
+    if (!result.response) {
+        return NextResponse.json({ success: false }, { status: 404 });
+    }
+
+    return NextResponse.json(result.response);
+}
+```
+
+`processWebhook` handles everything: it identifies which plugin sent the event, verifies the signature against your stored secret, updates your local database, and runs your hooks.
+
+</Step>
+
+<Step title="Register and react to events">
+
+Register your webhook URL with each service, store its signing secret, and add hook handlers to react to incoming events.
+
+<Tabs>
+
+<Tab title="GitHub">
+
+**Register in GitHub:**
+
+1. Go to your repo → **Settings** → **Webhooks** → **Add webhook**
+2. Set **Payload URL** to `https://your-ngrok-url.ngrok-free.app/api/webhook`
+3. Set **Content type** to `application/json`
+4. Add a **Secret** — save it somewhere secure
+5. Choose which events to receive (or select "Send me everything")
+6. Click **Add webhook**
+
+**Store the secret:**
+
+```ts
+await corsair.github.keys.set_webhook_signature(process.env.GITHUB_WEBHOOK_SECRET!);
+```
+
+**React to events in your Corsair config:**
+
+```ts title="corsair.ts"
+github({
+    webhookHooks: {
+        starCreated: {
+            after: async (ctx, result) => {
+                console.log(`⭐ ${result?.data?.sender?.login} starred ${result?.data?.repository?.full_name}`);
+            },
+        },
+        pullRequestOpened: {
+            after: async (ctx, result) => {
+                const pr = result?.data?.pull_request;
+                console.log(`PR opened: "${pr?.title}" by ${pr?.user?.login}`);
+            },
+        },
+        push: {
+            after: async (ctx, result) => {
+                const branch = result?.data?.ref.replace('refs/heads/', '');
+                console.log(`${result?.data?.commits?.length} commit(s) pushed to ${branch}`);
+            },
+        },
+    },
+})
+```
+
+</Tab>
+
+<Tab title="Slack">
+
+**Register in Slack:**
+
+1. Go to [api.slack.com/apps](https://api.slack.com/apps) and open your app
+2. Navigate to **Event Subscriptions**
+3. Toggle **Enable Events** on and set the **Request URL** to `https://your-ngrok-url.ngrok-free.app/api/webhook`
+4. Slack will send a challenge request — Corsair handles the verification automatically
+5. Subscribe to bot events: `message.channels`, `team_join`, `reaction_added`
+
+**Store the signing secret:**
+
+```ts
+await corsair.slack.keys.setWebhookSignature(process.env.SLACK_SIGNING_SECRET!);
+```
+
+**React to events in your Corsair config:**
+
+```ts title="corsair.ts"
+slack({
+    webhookHooks: {
+        messages: {
+            message: {
+                after: async (ctx, result) => {
+                    if (result.data.bot_id) return; // skip bot messages
+                    console.log(`Message: ${result.data.text}`);
+                },
+            },
+        },
+        users: {
+            teamJoin: {
+                after: async (ctx, result) => {
+                    console.log(`New member: ${result.data.user.name}`);
+                },
+            },
+        },
+    },
+})
+```
+
+</Tab>
+
+</Tabs>
+
+</Step>
+
+</Steps>
+
+## How routing works
+
+When an event arrives, Corsair reads the request headers to identify which plugin sent it, verifies the HMAC signature against the secret you stored, saves the event to your local database, and then calls your `after` hook. The flow looks like this:
+
+```
+Incoming POST → /api/webhook
+  → Corsair reads headers to identify the plugin
+  → Verifies signature against stored secret
+  → Updates local database
+  → Runs your webhookHooks.after() handler
+```
+
+Every plugin shares the same endpoint. You never write routing logic yourself.
+
+## What's next
+
+<CardGroup cols={2}>
+  <Card
+    title="Workflows"
+    description="Chain webhook events into multi-step automations across services."
+    href="/guides/workflows"
+  />
+  <Card
+    title="Multi-tenancy"
+    description="Scope incoming webhooks per user with the tenantId query param."
+    href="/concepts/multi-tenancy"
+  />
+  <Card
+    title="GitHub webhooks"
+    description="All available GitHub events and their payload shapes."
+    href="/plugins/github"
+  />
+  <Card
+    title="Slack webhooks"
+    description="All available Slack events and their payload shapes."
+    href="/plugins/slack"
+  />
+</CardGroup>

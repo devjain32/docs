@@ -1,0 +1,185 @@
+---
+title: "Dropbox plugin: upload, download, and manage files"
+description: "Connect your AI agent to Dropbox to list folders, upload and download files, copy items, and search across your users' Dropbox storage via OAuth 2.0."
+---
+
+The Dropbox plugin gives your application full read/write access to Dropbox through OAuth 2.0. You can list folder contents, upload and download files, copy or move items, and run full-text searches — all with per-tenant credential isolation for multi-user apps.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/dropbox
+```
+```bash pnpm
+pnpm install @corsair-dev/dropbox
+```
+```bash yarn
+yarn add @corsair-dev/dropbox
+```
+</CodeGroup>
+
+## Configuration
+
+Add the Dropbox plugin to your `createCorsair()` call:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { dropbox } from "@corsair-dev/dropbox";
+
+export const corsair = createCorsair({
+  plugins: [dropbox()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'oauth_2'` | Authentication method (defaults to `'oauth_2'`) |
+| `key` | `string` | OAuth token. Uses stored credentials if omitted. |
+| `webhookSecret` | `string` | Webhook verification secret (optional) |
+| `hooks` | `object` | Lifecycle hooks to run before or after API calls |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handling logic |
+
+## Credentials
+
+The Dropbox plugin authenticates using OAuth 2.0. You need a Dropbox app with a client ID and client secret.
+
+<Steps>
+  <Step title="Create a Dropbox app">
+    Go to the [Dropbox App Console](https://www.dropbox.com/developers/apps) and click **Create app**. Choose **Scoped access** and select your access type (Full Dropbox or App folder), then give your app a name.
+  </Step>
+  <Step title="Configure a redirect URI">
+    In your app settings under the **Settings** tab, add a redirect URI. For the CLI flow, use `http://localhost:3456/callback`.
+  </Step>
+  <Step title="Set required scopes">
+    In the **Permissions** tab, enable the scopes your app needs:
+    - `files.metadata.read` — Read file metadata
+    - `files.content.read` — Read file content
+    - `files.content.write` — Write files
+  </Step>
+  <Step title="Store your credentials">
+    Copy your **App key** (client ID) and **App secret** from the Settings tab, then store them:
+    ```bash
+    pnpm corsair setup --dropbox client_id=your-app-key client_secret=your-app-secret
+    ```
+  </Step>
+  <Step title="Authorize">
+    ```bash
+    pnpm corsair auth --plugin=dropbox
+    ```
+    A browser window opens to complete the OAuth flow. Tokens are saved automatically.
+  </Step>
+</Steps>
+
+## API Reference
+
+**`folders.list`** — List files and folders at a given path.
+
+```ts
+const contents = await corsair.dropbox.api.folders.list({
+  path: "/Documents",
+});
+```
+
+**`files.upload`** — Upload a file to Dropbox.
+
+```ts
+await corsair.dropbox.api.files.upload({
+  path: "/Documents/report.txt",
+  contents: "file contents here",
+});
+```
+
+**`files.download`** — Download a file from Dropbox.
+
+```ts
+const file = await corsair.dropbox.api.files.download({
+  path: "/Documents/report.txt",
+});
+```
+
+**`files.copy`** — Copy a file or folder to a new location.
+
+```ts
+await corsair.dropbox.api.files.copy({
+  from_path: "/Documents/report.txt",
+  to_path: "/Archive/report.txt",
+});
+```
+
+**`search.query`** — Search for files and folders by name or content.
+
+```ts
+const results = await corsair.dropbox.api.search.query({
+  query: "quarterly report",
+  path: "/Documents",
+});
+```
+
+## Database
+
+The Dropbox plugin caches file and folder metadata locally for fast queries without making live API calls.
+
+**Synced entities:** `files`, `folders`
+
+### Files schema
+
+```ts
+{
+  id: string;
+  name?: string;
+  path_lower?: string;
+  path_display?: string;
+  size?: number;
+  is_downloadable?: boolean;
+  server_modified?: Date;
+  client_modified?: Date;
+  rev?: string;
+  content_hash?: string;
+}
+```
+
+### Folders schema
+
+```ts
+{
+  id: string;
+  name?: string;
+  path_lower?: string;
+  path_display?: string;
+}
+```
+
+### Querying cached data
+
+```ts
+// Search files by path prefix
+const docs = await corsair.dropbox.db.files.search({
+  data: { path_lower: "/documents" },
+});
+
+// List all synced folders
+const folders = await corsair.dropbox.db.folders.search({ data: {} });
+
+// Multi-tenant query
+const tenant = corsair.withTenant("user-123");
+const tenantFiles = await tenant.dropbox.db.files.search({ data: {} });
+```
+
+<CardGroup cols={2}>
+  <Card title="Authentication concepts" icon="key" href="/concepts/auth">
+    Learn how Corsair manages OAuth tokens across tenants.
+  </Card>
+  <Card title="Database concepts" icon="database" href="/concepts/database">
+    Understand synced entities and local querying patterns.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Isolate credentials and data per user with withTenant().
+  </Card>
+  <Card title="Hooks concepts" icon="code" href="/concepts/hooks">
+    Add before/after logic to any API call with hooks.
+  </Card>
+</CardGroup>

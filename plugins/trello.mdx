@@ -1,0 +1,229 @@
+---
+title: "Trello plugin: boards, lists, and cards"
+description: "Connect your agent to Trello. Create and move cards, manage boards and lists, add checklists, and cache board data locally for fast queries."
+---
+
+The Trello plugin gives your agent or app access to Trello boards. You can list boards, create and move cards between lists, manage checklists, and keep a local cache of board and card data for fast queries. API key and token authentication is handled by Corsair.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/trello
+```
+```bash pnpm
+pnpm add @corsair-dev/trello
+```
+```bash yarn
+yarn add @corsair-dev/trello
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```typescript title="corsair.ts"
+import { createCorsair } from 'corsair';
+import { trello } from '@corsair-dev/trello';
+
+export const corsair = createCorsair({
+  plugins: [trello()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+The plugin accepts these options:
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Auth method (default: `'api_key'`) |
+| `key` | `string` | API key — prefer DB storage in production |
+| `webhookSecret` | `string` | Webhook secret for verification |
+| `hooks` | `object` | Logic that runs before/after API calls |
+| `webhookHooks` | `object` | Logic that runs before/after webhook events |
+| `errorHandlers` | `object` | Custom error handling per error type |
+
+## Credentials
+
+Trello uses an API key paired with a user token.
+
+<Steps>
+  <Step title="Get your API key">
+    Log in to Trello, then go to [trello.com/app-key](https://trello.com/app-key). Copy your **API Key**.
+  </Step>
+  <Step title="Generate a token">
+    On the same page, click the **Token** link. Authorize the app to access your Trello account, then copy the generated token.
+  </Step>
+  <Step title="Store your credentials">
+    ```bash
+    pnpm corsair setup --trello api_key=your-api-key
+    ```
+  </Step>
+  <Step title="Add a webhook secret (optional)">
+    ```bash
+    pnpm corsair setup --trello webhook_signature=your-webhook-secret
+    ```
+  </Step>
+</Steps>
+
+<Note>
+Trello requires both an API key and a user token. Depending on your plugin configuration, you may need to set the `trelloApiKey` option separately. See the plugin source for details.
+</Note>
+
+## API reference
+
+### Boards
+
+**List boards**
+
+```typescript
+const boards = await corsair.trello.api.boards.list({});
+```
+
+### Lists
+
+**List cards in a list**
+
+```typescript
+const cards = await corsair.trello.api.cards.list({
+  id: 'list-id',
+});
+```
+
+### Cards
+
+**Create a card**
+
+```typescript
+await corsair.trello.api.cards.create({
+  name: 'Fix login bug',
+  idList: 'list-id',
+  desc: 'Users cannot log in with SSO credentials.',
+  due: '2024-01-15T17:00:00.000Z',
+});
+```
+
+**Move a card to another list**
+
+```typescript
+await corsair.trello.api.cards.move({
+  id: 'card-id',
+  idList: 'done-list-id',
+});
+```
+
+### Checklists
+
+**Create a checklist on a card**
+
+```typescript
+await corsair.trello.api.checklists.create({
+  idCard: 'card-id',
+  name: 'Acceptance Criteria',
+});
+```
+
+## Database
+
+Corsair syncs Trello data to your local database as you make API calls.
+
+**Synced entities:** `boards`, `lists`, `cards`
+
+```typescript
+// Find all open boards
+const boards = await corsair.trello.db.boards.search({
+  data: { closed: false },
+});
+
+// Find lists in a board
+const lists = await corsair.trello.db.lists.search({
+  data: { idBoard: 'board-id' },
+});
+
+// Find cards in a list
+const cards = await corsair.trello.db.cards.search({
+  data: { idList: 'list-id' },
+});
+
+// Find cards that are past due
+const overdue = await corsair.trello.db.cards.search({
+  data: { dueComplete: false },
+});
+```
+
+**Boards schema**
+
+```typescript
+{
+  id: string;
+  name?: string;
+  desc?: string;
+  closed?: boolean;
+  idOrganization?: string;
+  url?: string;
+  shortUrl?: string;
+}
+```
+
+**Lists schema**
+
+```typescript
+{
+  id: string;
+  name?: string;
+  closed?: boolean;
+  idBoard?: string;
+  pos?: number;
+}
+```
+
+**Cards schema**
+
+```typescript
+{
+  id: string;
+  name?: string;
+  desc?: string;
+  closed?: boolean;
+  idBoard?: string;
+  idList?: string;
+  due?: string;
+  dueComplete?: boolean;
+  labels?: Array<{ id: string; name: string; color: string }>;
+}
+```
+
+## Multi-tenancy
+
+Scope board and card access to individual users:
+
+```typescript
+const tenant = corsair.withTenant('user-123');
+
+const boards = await tenant.trello.api.boards.list({});
+
+const cards = await tenant.trello.db.cards.search({
+  data: { idBoard: 'board-id' },
+});
+```
+
+See [Multi-Tenancy](/concepts/multi-tenancy) for the full setup guide.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Core concepts: auth" icon="key" href="/concepts/auth">
+    How Corsair stores Trello API keys and tokens.
+  </Card>
+  <Card title="Core concepts: database" icon="database" href="/concepts/database">
+    Querying synced boards, lists, and cards.
+  </Card>
+  <Card title="Core concepts: webhooks" icon="webhook" href="/concepts/webhooks">
+    How webhook routing and verification work.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Connect multiple Trello accounts in one app.
+  </Card>
+</CardGroup>

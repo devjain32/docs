@@ -1,0 +1,242 @@
+---
+title: "Build cross-service workflows with webhook hooks"
+description: "Build cross-service automations with Corsair webhook hooks — GitHub to Slack, Slack to GitHub, multi-step chains — in TypeScript without a workflow engine."
+---
+
+Workflows in Corsair are event-driven automations built directly on webhook hooks. When something happens in one service, you call the API of another. There's no separate workflow engine, no visual builder, and no YAML config — it's just TypeScript running inside your existing server.
+
+The pattern is straightforward: an event fires in an external service, Corsair receives the webhook and runs your `after` hook, and inside that hook you call any other plugin's API.
+
+## How it works
+
+Every webhook event supports an `after` hook — a function that runs after the event is saved to your database. Inside it, you have full access to your `corsair` instance and can call any plugin API:
+
+```ts title="corsair.ts"
+github({
+    webhookHooks: {
+        pullRequestOpened: {
+            after: async (ctx, result) => {
+                const pr = result?.data?.pull_request;
+
+                // Call any plugin — Slack, Linear, Gmail, etc.
+                await corsair.slack.api.messages.post({
+                    channel: 'C_ENG_CHANNEL',
+                    text: `New PR: *${pr?.title}* by ${pr?.user?.login}\n${pr?.html_url}`,
+                });
+            },
+        },
+    },
+})
+```
+
+That's a complete workflow: GitHub PR opened → Slack message sent.
+
+## Common patterns
+
+<Tabs>
+
+<Tab title="GitHub → Slack">
+
+**Notify Slack when a PR is merged:**
+
+```ts title="corsair.ts"
+github({
+    webhookHooks: {
+        pullRequestClosed: {
+            after: async (ctx, result) => {
+                const pr = result.data.pull_request;
+                if (!pr.merged) return; // closed without merging — skip
+
+                await corsair.slack.api.messages.post({
+                    channel: 'C_RELEASES_CHANNEL',
+                    text: `✅ Merged: *${pr.title}*\n${pr.html_url}`,
+                });
+            },
+        },
+    },
+})
+```
+
+**Alert your team when you get a new star:**
+
+```ts title="corsair.ts"
+github({
+    webhookHooks: {
+        starCreated: {
+            after: async (ctx, result) => {
+                const { sender, repository } = result.data;
+                await corsair.slack.api.messages.post({
+                    channel: 'C_GROWTH_CHANNEL',
+                    text: `⭐ ${sender.login} starred ${repository.full_name} — now at ${repository.stargazers_count} stars`,
+                });
+            },
+        },
+    },
+})
+```
+
+</Tab>
+
+<Tab title="Slack → GitHub">
+
+**Create a GitHub issue when someone posts in #bugs:**
+
+```ts title="corsair.ts"
+slack({
+    webhookHooks: {
+        messages: {
+            message: {
+                after: async (ctx, result) => {
+                    // Only react to messages in the #bugs channel
+                    if (result.data.channel !== 'C_BUGS_CHANNEL') return;
+                    if (result.data.bot_id) return; // skip bot messages
+
+                    await corsair.github.api.issues.create({
+                        owner: 'your-org',
+                        repo: 'your-repo',
+                        title: `[Slack] ${result.data.text.slice(0, 80)}`,
+                        body: `Reported via Slack by <@${result.data.user}>:\n\n${result.data.text}`,
+                        labels: ['from-slack'],
+                    });
+                },
+            },
+        },
+    },
+})
+```
+
+</Tab>
+
+<Tab title="Multi-step">
+
+**PR merged → notify Slack → create a Linear issue to track follow-up work:**
+
+```ts title="corsair.ts"
+github({
+    webhookHooks: {
+        pullRequestClosed: {
+            after: async (ctx, result) => {
+                const pr = result.data.pull_request;
+                if (!pr.merged) return;
+
+                // Step 1: Notify the engineering channel
+                await corsair.slack.api.messages.post({
+                    channel: 'C_ENG_CHANNEL',
+                    text: `✅ Merged: *${pr.title}*`,
+                });
+
+                // Step 2: Create a Linear issue for post-merge follow-up
+                await corsair.linear.api.issues.create({
+                    title: `Post-merge: ${pr.title}`,
+                    description: `Follow up after merging ${pr.html_url}`,
+                    teamId: process.env.LINEAR_TEAM_ID!,
+                    labelIds: [process.env.LINEAR_POST_MERGE_LABEL!],
+                });
+            },
+        },
+    },
+})
+```
+
+</Tab>
+
+</Tabs>
+
+## Filter events with `before` hooks
+
+Use a `before` hook to reject events before they're saved to your database or reach your `after` handler. This is useful for filtering out noise — draft PRs, bot messages, events from the wrong channel:
+
+```ts title="corsair.ts"
+github({
+    webhookHooks: {
+        pullRequestOpened: {
+            before: async (ctx, payload) => {
+                // Ignore draft PRs entirely
+                if (payload.pull_request.draft) {
+                    throw new Error('Skipping draft PR');
+                }
+                return { ctx, payload };
+            },
+            after: async (ctx, result) => {
+                // Only runs for non-draft PRs
+                await corsair.slack.api.messages.post({
+                    channel: 'C_ENG_CHANNEL',
+                    text: `PR ready for review: ${result.data.pull_request.title}`,
+                });
+            },
+        },
+    },
+})
+```
+
+Throwing inside `before` stops all further processing. The event is not saved to your database and the `after` hook never runs.
+
+## Run heavy work in the background
+
+For slow operations — LLM calls, sending emails, generating reports — dispatch a background job from your `after` hook instead of doing the work inline. This keeps your webhook response fast and avoids timeouts:
+
+```ts title="corsair.ts"
+github({
+    webhookHooks: {
+        pullRequestOpened: {
+            after: async (ctx, result) => {
+                // Hand off to a job queue — don't block the webhook response
+                await inngest.send({
+                    name: 'github/pr-opened',
+                    data: {
+                        tenantId: ctx.tenantId,
+                        pr: result.data.pull_request,
+                    },
+                });
+            },
+        },
+    },
+})
+```
+
+```ts title="inngest/functions.ts"
+export const reviewPR = inngest.createFunction(
+    { id: 'review-pr' },
+    { event: 'github/pr-opened' },
+    async ({ event }) => {
+        const { pr } = event.data;
+
+        // Slow work happens here — call an LLM, send emails, etc.
+        const review = await generateCodeReview(pr);
+
+        await corsair.github.api.issues.createComment({
+            owner: pr.base.repo.owner.login,
+            repo: pr.base.repo.name,
+            issue_number: pr.number,
+            body: review,
+        });
+    }
+);
+```
+
+The webhook handler returns immediately. All the heavy lifting happens asynchronously in the background job.
+
+## What's next
+
+<CardGroup cols={2}>
+  <Card
+    title="Webhooks setup"
+    description="Get ngrok running and register your first webhook endpoint."
+    href="/guides/webhooks"
+  />
+  <Card
+    title="GitHub webhooks"
+    description="All available GitHub events you can react to."
+    href="/plugins/github"
+  />
+  <Card
+    title="Slack webhooks"
+    description="All available Slack events you can react to."
+    href="/plugins/slack"
+  />
+  <Card
+    title="Hooks reference"
+    description="Full before/after hook API and all available options."
+    href="/concepts/hooks"
+  />
+</CardGroup>

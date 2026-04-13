@@ -1,0 +1,367 @@
+---
+title: "HubSpot plugin: CRM contacts, deals, and tickets"
+description: "Connect HubSpot CRM to your Corsair agent. Manage contacts, companies, deals, tickets, and engagements via API key or OAuth 2.0, with full webhook support."
+---
+
+The HubSpot plugin gives your Corsair agent access to HubSpot's CRM. You can create and update contacts, companies, deals, and support tickets, log engagements like notes and calls, manage contact lists, and process real-time webhook events when CRM records change.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/hubspot
+```
+```bash pnpm
+pnpm install @corsair-dev/hubspot
+```
+```bash yarn
+yarn add @corsair-dev/hubspot
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+<Tabs>
+  <Tab title="API key">
+    ```ts title="corsair.ts"
+    import { createCorsair } from "corsair";
+    import { hubspot } from "@corsair-dev/hubspot";
+
+    export const corsair = createCorsair({
+      plugins: [
+        hubspot({
+          authType: "api_key",
+        }),
+      ],
+    });
+    ```
+  </Tab>
+  <Tab title="OAuth 2.0">
+    ```ts title="corsair.ts"
+    import { createCorsair } from "corsair";
+    import { hubspot } from "@corsair-dev/hubspot";
+
+    export const corsair = createCorsair({
+      plugins: [
+        hubspot({
+          authType: "oauth_2",
+        }),
+      ],
+    });
+    ```
+  </Tab>
+</Tabs>
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key' \| 'oauth_2'` | Authentication method |
+| `credentials` | `object` | `apiKey` for `api_key`; `clientId`/`clientSecret` for `oauth_2` |
+| `webhookSecret` | `string` | Webhook signing secret for verifying incoming events |
+| `hooks` | `object` | Per-endpoint hooks for custom logic |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handler overrides |
+
+## Credentials
+
+<Tabs>
+  <Tab title="API key (Private App)">
+    <Steps>
+      <Step title="Create a Private App">
+        In HubSpot, go to **Settings → Integrations → Private Apps** and click **Create a private app**.
+      </Step>
+      <Step title="Configure scopes">
+        In the **Scopes** tab, enable the permissions your app needs — for example `crm.objects.contacts.read`, `crm.objects.deals.write`, `engagements.read`, etc.
+      </Step>
+      <Step title="Copy the API key">
+        In the **Overview** tab, click **Show** under **API key** and copy it.
+      </Step>
+      <Step title="Store the credential">
+        ```bash
+        pnpm corsair setup --hubspot api_key=your-api-key
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+  <Tab title="OAuth 2.0">
+    <Steps>
+      <Step title="Create an app in the HubSpot Developer Portal">
+        Go to [developers.hubspot.com](https://developers.hubspot.com/) and click **Create app**.
+      </Step>
+      <Step title="Configure the redirect URL">
+        In your app's **Auth** tab, add your redirect URI (e.g. `https://yourapp.com/auth/hubspot/callback`).
+      </Step>
+      <Step title="Copy client credentials">
+        Copy the **Client ID** and **Client Secret** from the **Auth** tab.
+      </Step>
+      <Step title="Store credentials and run the OAuth flow">
+        ```bash
+        pnpm corsair setup --hubspot client_id=your-client-id client_secret=your-client-secret
+        pnpm corsair auth --plugin=hubspot
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+</Tabs>
+
+**Webhook secret (optional)**
+
+If you configure webhook subscriptions in HubSpot, store the signing secret:
+
+```bash
+pnpm corsair setup --hubspot webhook_signature=your-webhook-secret
+```
+
+| Credential | Required for | Where to find |
+|------------|-------------|---------------|
+| API Key | API key auth | Settings → Integrations → Private Apps → Overview |
+| Client ID | OAuth 2.0 | Developer Portal → App Settings → Auth |
+| Client Secret | OAuth 2.0 | Developer Portal → App Settings → Auth |
+| Webhook Secret | Webhooks | Settings → Integrations → Private Apps → Webhooks |
+
+## API reference
+
+### Contacts
+
+**Create or update a contact**
+
+```ts
+const contact = await corsair.hubspot.api.contacts.createOrUpdate({
+  properties: {
+    email: "alice@example.com",
+    firstname: "Alice",
+    lastname: "Smith",
+  },
+});
+```
+
+**Get a contact**
+
+```ts
+const contact = await corsair.hubspot.api.contacts.get({
+  contactId: "contact-id",
+  properties: ["email", "firstname", "lastname"],
+});
+```
+
+**List contacts**
+
+```ts
+const contacts = await corsair.hubspot.api.contacts.getMany({
+  limit: 100,
+  properties: ["email", "firstname"],
+});
+```
+
+**Search contacts**
+
+```ts
+const results = await corsair.hubspot.api.contacts.search({
+  query: "email:alice@example.com",
+  limit: 10,
+});
+```
+
+**Delete a contact**
+
+```ts
+await corsair.hubspot.api.contacts.delete({ contactId: "contact-id" });
+```
+
+### Companies
+
+**Create a company**
+
+```ts
+const company = await corsair.hubspot.api.companies.create({
+  properties: { name: "Acme Corp", domain: "acme.com" },
+});
+```
+
+**Search by domain**
+
+```ts
+const companies = await corsair.hubspot.api.companies.searchByDomain({
+  domain: "acme.com",
+});
+```
+
+### Deals
+
+**Create a deal**
+
+```ts
+const deal = await corsair.hubspot.api.deals.create({
+  properties: {
+    dealname: "Enterprise Contract",
+    amount: "50000",
+    dealstage: "appointmentscheduled",
+  },
+});
+```
+
+**Update a deal's stage**
+
+```ts
+await corsair.hubspot.api.deals.update({
+  dealId: "deal-id",
+  properties: { dealstage: "closedwon" },
+});
+```
+
+### Tickets
+
+**Create a ticket**
+
+```ts
+const ticket = await corsair.hubspot.api.tickets.create({
+  properties: {
+    subject: "Login issue",
+    content: "User can't sign in after password reset.",
+    hs_pipeline: "0",
+    hs_pipeline_stage: "1",
+  },
+});
+```
+
+### Engagements
+
+**Log a note**
+
+```ts
+const note = await corsair.hubspot.api.engagements.create({
+  engagement: { type: "NOTE", active: true },
+  associations: { contactIds: [123] },
+  metadata: { body: "Followed up about renewal." },
+});
+```
+
+### Contact lists
+
+**Add a contact to a list**
+
+```ts
+await corsair.hubspot.api.contactLists.addContact({
+  listId: "list-id",
+  contactId: "contact-id",
+});
+```
+
+**Remove a contact from a list**
+
+```ts
+await corsair.hubspot.api.contactLists.removeContact({
+  listId: "list-id",
+  contactId: "contact-id",
+});
+```
+
+## Database
+
+The plugin caches CRM data locally for fast queries without API calls.
+
+**Synced entities:** `contacts`, `companies`, `deals`, `tickets`, `engagements`
+
+**Query contacts**
+
+```ts
+const contacts = await corsair.hubspot.db.contacts.search({
+  data: { properties: { email: "alice@example.com" } },
+});
+```
+
+**Query companies**
+
+```ts
+const companies = await corsair.hubspot.db.companies.search({
+  data: { properties: { domain: "acme.com" } },
+});
+```
+
+**Shared record schema**
+
+All CRM object types share the same shape:
+
+```ts
+{
+  id: string;
+  properties?: Record<string, any>;
+  createdAt?: Date | null;
+  updatedAt?: Date | null;
+  archived?: boolean;
+}
+```
+
+## Webhooks
+
+The plugin processes HubSpot webhook events automatically. Register your webhook route:
+
+```ts title="app/api/webhook/route.ts"
+import { processWebhook } from "corsair";
+import { corsair } from "@/server/corsair";
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+Point your HubSpot webhook subscription to `https://your-domain.com/api/webhook`.
+
+### Available events
+
+| Event | Description |
+|-------|-------------|
+| `contacts.contactCreated` | A contact was created |
+| `contacts.contactUpdated` | A contact was updated |
+| `contacts.contactDeleted` | A contact was deleted |
+| `companies.companyCreated` | A company was created |
+| `companies.companyUpdated` | A company was updated |
+| `companies.companyDeleted` | A company was deleted |
+| `deals.dealCreated` | A deal was created |
+| `deals.dealUpdated` | A deal was updated |
+| `deals.dealDeleted` | A deal was deleted |
+| `tickets.ticketCreated` | A ticket was created |
+| `tickets.ticketUpdated` | A ticket was updated |
+| `tickets.ticketDeleted` | A ticket was deleted |
+
+```ts title="corsair.ts"
+hubspot({
+  webhookHooks: {
+    contacts: {
+      contactCreated: {
+        after: async (ctx, result) => {
+          console.log("New contact:", result.data);
+        },
+      },
+    },
+    deals: {
+      dealUpdated: {
+        after: async (ctx, result) => {
+          console.log("Deal updated:", result.data);
+        },
+      },
+    },
+  },
+})
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Intercom plugin" icon="message-circle" href="/plugins/intercom">
+    Manage customer conversations and contacts in Intercom.
+  </Card>
+  <Card title="Resend plugin" icon="mail" href="/plugins/resend">
+    Send transactional emails from your agent.
+  </Card>
+  <Card title="Authentication" icon="key" href="/concepts/auth">
+    Learn how Corsair manages API keys and OAuth tokens.
+  </Card>
+  <Card title="Webhooks" icon="webhook" href="/concepts/webhooks">
+    Understand how Corsair routes and verifies incoming webhooks.
+  </Card>
+</CardGroup>

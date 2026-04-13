@@ -1,0 +1,325 @@
+---
+title: "Sentry plugin: issues, projects, and error monitoring"
+description: "Connect Sentry to Corsair. List, resolve, and assign issues, manage projects and releases, track teams, and react to new errors and metric alerts via webhooks."
+---
+
+The Sentry plugin gives your Corsair agent access to your Sentry organization. You can query and triage issues, manage projects, releases, and teams, and handle real-time webhook notifications for new errors, resolved issues, metric alerts, and issue comments.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/sentry
+```
+```bash pnpm
+pnpm install @corsair-dev/sentry
+```
+```bash yarn
+yarn add @corsair-dev/sentry
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { sentry } from "@corsair-dev/sentry";
+
+export const corsair = createCorsair({
+  plugins: [sentry()],
+});
+```
+
+You can also supply credentials inline:
+
+```ts title="corsair.ts"
+sentry({
+  key: process.env.SENTRY_AUTH_TOKEN,
+  webhookSecret: process.env.SENTRY_WEBHOOK_SECRET,
+})
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Authentication method. Defaults to `'api_key'` |
+| `key` | `string` | Auth token. If omitted, the token is read from the database |
+| `webhookSecret` | `string` | Secret used to verify the `sentry-hook-signature` header |
+| `hooks` | `object` | Per-endpoint hooks for custom logic |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handler overrides |
+| `permissions` | `object` | Permission configuration for AI agent access |
+
+## Credentials
+
+<Steps>
+  <Step title="Create a Sentry auth token">
+    In Sentry, go to **Settings → Account → API → Auth Tokens** and click **Create New Token**. Select the scopes you need (e.g. `project:read`, `event:read`, `issue:write`, `org:read`).
+  </Step>
+  <Step title="Store the credential">
+    ```bash
+    pnpm corsair setup --sentry api_key=your-auth-token
+    ```
+  </Step>
+</Steps>
+
+**Webhook secret (optional)**
+
+Configure webhooks in your Sentry organization settings. Store the webhook secret:
+
+```bash
+pnpm corsair setup --sentry webhook_signature=your-webhook-secret
+```
+
+## API reference
+
+### Issues
+
+**List issues**
+
+```ts
+const issues = await corsair.sentry.api.issues.list({
+  organizationSlug: "my-org",
+  projectSlug: "my-project",
+  query: "is:unresolved",
+  limit: 25,
+});
+```
+
+**Get an issue**
+
+```ts
+const issue = await corsair.sentry.api.issues.get({
+  organizationSlug: "my-org",
+  issueId: "ISSUE-123",
+});
+```
+
+**Resolve an issue**
+
+```ts
+await corsair.sentry.api.issues.update({
+  organizationSlug: "my-org",
+  issueId: "ISSUE-123",
+  status: "resolved",
+});
+```
+
+**Assign an issue**
+
+```ts
+await corsair.sentry.api.issues.update({
+  organizationSlug: "my-org",
+  issueId: "ISSUE-123",
+  assignedTo: "username",
+});
+```
+
+**Delete an issue**
+
+```ts
+await corsair.sentry.api.issues.delete({
+  organizationSlug: "my-org",
+  issueId: "ISSUE-123",
+});
+```
+
+### Events
+
+**List events for a project**
+
+```ts
+const events = await corsair.sentry.api.events.list({
+  organizationSlug: "my-org",
+  projectSlug: "my-project",
+  limit: 25,
+});
+```
+
+### Projects
+
+**List projects**
+
+```ts
+const projects = await corsair.sentry.api.projects.list({
+  organizationSlug: "my-org",
+});
+```
+
+**Create a project**
+
+```ts
+const project = await corsair.sentry.api.projects.create({
+  organizationSlug: "my-org",
+  teamSlug: "backend",
+  name: "Frontend App",
+  platform: "javascript",
+});
+```
+
+### Releases
+
+**Create a release**
+
+```ts
+const release = await corsair.sentry.api.releases.create({
+  organizationSlug: "my-org",
+  version: "v2.1.0",
+  projects: ["frontend-app"],
+  ref: "abc123def",
+});
+```
+
+**List releases**
+
+```ts
+const releases = await corsair.sentry.api.releases.list({
+  organizationSlug: "my-org",
+  projectSlug: "frontend-app",
+});
+```
+
+### Teams
+
+**List teams**
+
+```ts
+const teams = await corsair.sentry.api.teams.list({
+  organizationSlug: "my-org",
+});
+```
+
+**Create a team**
+
+```ts
+const team = await corsair.sentry.api.teams.create({
+  organizationSlug: "my-org",
+  name: "Backend Team",
+  slug: "backend",
+});
+```
+
+## Database
+
+The plugin caches Sentry data locally for fast queries.
+
+**Synced entities:** `issues`, `projects`, `releases`
+
+**Query unresolved issues**
+
+```ts
+const issues = await corsair.sentry.db.issues.search({
+  data: { status: "unresolved" },
+});
+
+// Filter by severity
+const errors = await corsair.sentry.db.issues.search({
+  data: { level: "error" },
+});
+```
+
+**Issues schema**
+
+```ts
+{
+  id: string;
+  title: string;
+  culprit?: string;
+  status: string;           // "unresolved" | "resolved" | "ignored"
+  level: string;            // "fatal" | "error" | "warning" | "info" | "debug"
+  first_seen: string;
+  last_seen: string;
+  times_seen: number;
+  project_id?: string;
+  project_slug?: string;
+  assignee?: string;
+  permalink?: string;
+}
+```
+
+**Query projects**
+
+```ts
+const projects = await corsair.sentry.db.projects.search({
+  data: { organization_slug: "my-org" },
+});
+```
+
+**Multi-tenancy query**
+
+```ts
+const tenant = corsair.withTenant("org-123");
+const issues = await tenant.sentry.db.issues.search({
+  data: { status: "unresolved" },
+});
+```
+
+## Webhooks
+
+The plugin processes Sentry webhook events automatically. Webhooks are identified by both the `sentry-hook-signature` and `sentry-hook-resource` headers.
+
+```ts title="app/api/webhook/route.ts"
+import { processWebhook } from "corsair";
+import { corsair } from "@/server/corsair";
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+### Available events
+
+| Event | Description |
+|-------|-------------|
+| `issues.created` | A new issue was created. Key fields: `data.issue.id`, `data.issue.title`, `data.issue.project` |
+| `issues.resolved` | An issue was resolved. Key fields: `data.issue.id`, `actor` |
+| `issues.assigned` | An issue was assigned. Key fields: `data.issue.id`, `data.assignee` |
+| `errors.created` | A new error event was captured. Key fields: `data.error.title`, `data.error.level` |
+| `alerts.eventAlert` | An issue alert rule was triggered. Key fields: `data.rule.name`, `data.issue` |
+| `alerts.metricAlert` | A metric alert threshold was crossed. Key fields: `data.metric_alert.title`, `data.description_text` |
+| `comments.created` | A comment was added to an issue |
+| `comments.updated` | A comment was updated |
+| `comments.deleted` | A comment was deleted |
+
+```ts title="corsair.ts"
+sentry({
+  webhookHooks: {
+    issues: {
+      created: {
+        after: async (ctx, result) => {
+          console.log("New Sentry issue:", result.data.data?.issue?.title);
+          console.log("Project:", result.data.data?.issue?.project?.slug);
+        },
+      },
+    },
+    alerts: {
+      metricAlert: {
+        after: async (ctx, result) => {
+          console.log("Metric alert:", result.data.data?.metric_alert?.title);
+        },
+      },
+    },
+  },
+})
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="PagerDuty plugin" icon="bell" href="/plugins/pagerduty">
+    Trigger and manage incidents in PagerDuty from Sentry events.
+  </Card>
+  <Card title="Amplitude plugin" icon="chart-line" href="/plugins/amplitude">
+    Correlate Sentry errors with user analytics data.
+  </Card>
+  <Card title="Grafana plugin" icon="chart-area" href="/plugins/grafana">
+    Visualize Sentry issue trends in Grafana dashboards.
+  </Card>
+  <Card title="Webhooks" icon="webhook" href="/concepts/webhooks">
+    Understand how Corsair routes and verifies incoming webhooks.
+  </Card>
+</CardGroup>

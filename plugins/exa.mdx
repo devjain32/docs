@@ -1,0 +1,176 @@
+---
+title: "Exa plugin: neural web search and content retrieval"
+description: "Connect your AI agent to Exa for neural web search, full-page content retrieval, web-grounded Q&A answers, and persistent websets for ongoing monitoring."
+---
+
+The Exa plugin gives your application access to Exa's neural search engine, content extraction, and webset functionality. You can run semantic searches across the web, retrieve full-page content from URLs, ask questions grounded in live web data, and create websets for persistent monitoring — all via an API key.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/exa
+```
+```bash pnpm
+pnpm install @corsair-dev/exa
+```
+```bash yarn
+yarn add @corsair-dev/exa
+```
+</CodeGroup>
+
+## Configuration
+
+Add the Exa plugin to your `createCorsair()` call:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { exa } from "@corsair-dev/exa";
+
+export const corsair = createCorsair({
+  plugins: [
+    exa({
+      key: process.env.EXA_API_KEY,
+    }),
+  ],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Authentication method (defaults to `'api_key'`) |
+| `key` | `string` | Exa API key. Uses stored credentials if omitted. |
+| `webhookSecret` | `string` | Webhook signing secret (optional) |
+| `hooks` | `object` | Lifecycle hooks to run before or after API calls |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handling logic |
+
+## Credentials
+
+The Exa plugin uses an API key for authentication.
+
+<Steps>
+  <Step title="Create an Exa account">
+    Go to [dashboard.exa.ai](https://dashboard.exa.ai) and sign up or log in.
+  </Step>
+  <Step title="Generate an API key">
+    Navigate to **API Keys** in the sidebar and click **Create API Key**. Give it a name, copy the key, and store it securely.
+  </Step>
+  <Step title="Store the key">
+    ```bash
+    pnpm corsair setup --exa api_key=your-api-key
+    ```
+  </Step>
+</Steps>
+
+## API Reference
+
+**`search.search`** — Run a neural search across the web.
+
+```ts
+const results = await corsair.exa.api.search.search({
+  query: "latest AI research 2025",
+  numResults: 10,
+});
+```
+
+**`contents.get`** — Retrieve the full content of pages by URL.
+
+```ts
+const contents = await corsair.exa.api.contents.get({
+  ids: ["https://example.com/article"],
+});
+```
+
+**`answer.answer`** — Ask a question grounded in live web data.
+
+```ts
+const answer = await corsair.exa.api.answer.answer({
+  query: "What is the latest Claude model?",
+});
+```
+
+**`websets.create`** — Create a webset for persistent monitoring of a search query.
+
+```ts
+const webset = await corsair.exa.api.websets.create({
+  search: {
+    query: "AI startups Series A funding",
+    count: 20,
+  },
+});
+```
+
+## Database
+
+The Exa plugin caches search results and webset configurations locally.
+
+**Synced entities:** `searches`, `websets`
+
+### Searches schema
+
+```ts
+{
+  id: string;
+  query: string;
+  results?: Array<{
+    id: string;
+    url: string;
+    title?: string;
+    score?: number;
+    publishedDate?: string;
+    author?: string;
+    text?: string;
+  }>;
+  createdAt?: string;
+}
+```
+
+### Websets schema
+
+```ts
+{
+  id: string;
+  status?: string;
+  search?: {
+    query: string;
+    count: number;
+  };
+  createdAt?: string;
+  updatedAt?: string;
+}
+```
+
+### Querying cached data
+
+```ts
+// List recent searches
+const searches = await corsair.exa.db.searches.search({
+  data: {},
+  limit: 50,
+});
+
+// List active websets
+const websets = await corsair.exa.db.websets.search({ data: {} });
+
+// Multi-tenant query
+const tenant = corsair.withTenant("user-123");
+const tenantSearches = await tenant.exa.db.searches.search({ data: {} });
+```
+
+<CardGroup cols={2}>
+  <Card title="Authentication concepts" icon="key" href="/concepts/auth">
+    Learn how Corsair stores and manages API keys.
+  </Card>
+  <Card title="Database concepts" icon="database" href="/concepts/database">
+    Understand synced entities and local querying patterns.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Isolate credentials and data per user with withTenant().
+  </Card>
+  <Card title="Hooks concepts" icon="code" href="/concepts/hooks">
+    Add before/after logic to any API call with hooks.
+  </Card>
+</CardGroup>

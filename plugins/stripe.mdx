@@ -1,0 +1,218 @@
+---
+title: "Stripe plugin: process payments and manage subscriptions"
+description: "Connect your AI agent to Stripe to manage customers, create payment intents, list charges, and set up subscription billing with locally cached data."
+---
+
+The Stripe plugin lets your application interact with Stripe's payments infrastructure through an API key. You can manage customers, create payment intents, list charges, set up recurring prices, and query your account balance — with customers, charges, and payment intents cached locally for fast lookups.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/stripe
+```
+```bash pnpm
+pnpm install @corsair-dev/stripe
+```
+```bash yarn
+yarn add @corsair-dev/stripe
+```
+</CodeGroup>
+
+## Configuration
+
+Add the Stripe plugin to your `createCorsair()` call:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { stripe } from "@corsair-dev/stripe";
+
+export const corsair = createCorsair({
+  plugins: [
+    stripe({
+      key: process.env.STRIPE_SECRET_KEY,
+      webhookSecret: process.env.STRIPE_WEBHOOK_SECRET,
+    }),
+  ],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Authentication method (defaults to `'api_key'`) |
+| `key` | `string` | Stripe secret key. Uses stored credentials if omitted. |
+| `webhookSecret` | `string` | Webhook signing secret for request verification |
+| `hooks` | `object` | Lifecycle hooks to run before or after API calls |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handling logic |
+
+## Credentials
+
+The Stripe plugin uses a secret API key for authentication.
+
+<Steps>
+  <Step title="Get your secret key">
+    Log in to the [Stripe Dashboard](https://dashboard.stripe.com) and go to **Developers** → **API keys**. Copy your **Secret key** (starts with `sk_live_` for production or `sk_test_` for testing).
+  </Step>
+  <Step title="Store the key">
+    ```bash
+    pnpm corsair setup --stripe api_key=sk_live_your-secret-key
+    ```
+    <Warning>
+      Use `sk_test_` keys during development to avoid processing real charges.
+    </Warning>
+  </Step>
+  <Step title="(Optional) Set up webhooks">
+    In the Stripe Dashboard, go to **Developers** → **Webhooks** → **Add endpoint**. Enter your endpoint URL, select the events you need, and copy the **Signing secret** (starts with `whsec_`):
+    ```bash
+    pnpm corsair setup --stripe webhook_signature=whsec_your-signing-secret
+    ```
+  </Step>
+</Steps>
+
+## API Reference
+
+**`balance.get`** — Get your Stripe account balance.
+
+```ts
+const balance = await corsair.stripe.api.balance.get({});
+```
+
+**`customers.create`** — Create a Stripe customer.
+
+```ts
+const customer = await corsair.stripe.api.customers.create({
+  email: "user@example.com",
+  name: "Jane Doe",
+});
+```
+
+**`paymentIntents.create`** — Create a payment intent to accept a payment.
+
+```ts
+const intent = await corsair.stripe.api.paymentIntents.create({
+  amount: 2000,         // in cents
+  currency: "usd",
+  customer: "cus_123",
+});
+```
+
+**`charges.list`** — List recent charges.
+
+```ts
+const charges = await corsair.stripe.api.charges.list({
+  limit: 20,
+});
+```
+
+**`prices.create`** — Create a price for a product, including recurring subscription prices.
+
+```ts
+const price = await corsair.stripe.api.prices.create({
+  unit_amount: 1999,
+  currency: "usd",
+  recurring: { interval: "month" },
+  product: "prod-id",
+});
+```
+
+## Database
+
+The Stripe plugin caches customer, charge, and payment intent data locally for fast queries.
+
+**Synced entities:** `customers`, `charges`, `paymentIntents`
+
+### Customers schema
+
+```ts
+{
+  id: string;
+  email?: string;
+  name?: string;
+  phone?: string;
+  currency?: string;
+  description?: string;
+  balance?: number;
+  delinquent?: boolean;
+  livemode?: boolean;
+  created?: number;         // Unix timestamp
+}
+```
+
+### Charges schema
+
+```ts
+{
+  id: string;
+  amount: number;
+  currency: string;
+  status: string;
+  customer?: string;
+  description?: string;
+  paid?: boolean;
+  refunded?: boolean;
+  captured?: boolean;
+  livemode?: boolean;
+  created?: number;
+}
+```
+
+### Payment intents schema
+
+```ts
+{
+  id: string;
+  amount?: number;
+  currency?: string;
+  status?: string;
+  customer?: string;
+  description?: string;
+  livemode?: boolean;
+  created?: number;
+}
+```
+
+### Querying cached data
+
+```ts
+// Find a customer by email
+const customer = await corsair.stripe.db.customers.search({
+  data: { email: "user@example.com" },
+});
+
+// Get successful charges
+const successful = await corsair.stripe.db.charges.search({
+  data: { status: "succeeded" },
+});
+
+// Get charges for a specific customer
+const customerCharges = await corsair.stripe.db.charges.search({
+  data: { customer: "cus_123" },
+});
+
+// Get succeeded payment intents
+const intents = await corsair.stripe.db.paymentIntents.search({
+  data: { status: "succeeded" },
+});
+
+// Multi-tenant query
+const tenant = corsair.withTenant("account-123");
+const tenantCharges = await tenant.stripe.db.charges.search({ data: {} });
+```
+
+<CardGroup cols={2}>
+  <Card title="Authentication concepts" icon="key" href="/concepts/auth">
+    Learn how Corsair stores and manages API keys securely.
+  </Card>
+  <Card title="Database concepts" icon="database" href="/concepts/database">
+    Understand synced entities and local querying patterns.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Isolate credentials and data per account with withTenant().
+  </Card>
+  <Card title="Hooks concepts" icon="code" href="/concepts/hooks">
+    Add before/after logic to any API call with hooks.
+  </Card>
+</CardGroup>

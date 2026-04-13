@@ -1,0 +1,167 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "Corsair",
+  "projectDescription": "An integration layer SDK for AI agents that handles auth, webhooks, and data sync across 50+ services so you only write the logic specific to your use case.",
+  "theme": "luma",
+  "primaryColor": "#2d7387",
+  "lightColor": "#95cbcf",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Docs",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quick-start",
+              "installation"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/integrations",
+              "concepts/auth",
+              "concepts/database",
+              "concepts/webhooks",
+              "concepts/hooks",
+              "concepts/multi-tenancy"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/webhooks",
+              "guides/workflows",
+              "guides/dashboard",
+              "guides/plugin-credentials",
+              "guides/create-your-own-plugin"
+            ]
+          },
+          {
+            "group": "MCP Adapters",
+            "pages": [
+              "mcp-adapters/overview",
+              "mcp-adapters/anthropic-sdk",
+              "mcp-adapters/claude-sdk",
+              "mcp-adapters/openai-agents",
+              "mcp-adapters/vercel-ai",
+              "mcp-adapters/mastra",
+              "mcp-adapters/openai"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Plugins",
+        "groups": [
+          {
+            "group": "Communication",
+            "pages": [
+              "plugins/slack",
+              "plugins/discord",
+              "plugins/telegram",
+              "plugins/gmail",
+              "plugins/outlook"
+            ]
+          },
+          {
+            "group": "Project Management",
+            "pages": [
+              "plugins/linear",
+              "plugins/github",
+              "plugins/jira",
+              "plugins/asana",
+              "plugins/notion",
+              "plugins/trello",
+              "plugins/monday"
+            ]
+          },
+          {
+            "group": "Google Workspace",
+            "pages": [
+              "plugins/googlecalendar",
+              "plugins/googledrive",
+              "plugins/googlesheets"
+            ]
+          },
+          {
+            "group": "CRM & Marketing",
+            "pages": [
+              "plugins/hubspot",
+              "plugins/intercom",
+              "plugins/typeform",
+              "plugins/resend"
+            ]
+          },
+          {
+            "group": "Analytics & Monitoring",
+            "pages": [
+              "plugins/posthog",
+              "plugins/amplitude",
+              "plugins/sentry",
+              "plugins/grafana",
+              "plugins/pagerduty"
+            ]
+          },
+          {
+            "group": "Productivity & Files",
+            "pages": [
+              "plugins/airtable",
+              "plugins/dropbox",
+              "plugins/onedrive",
+              "plugins/box",
+              "plugins/todoist",
+              "plugins/calendly",
+              "plugins/cal",
+              "plugins/zoom"
+            ]
+          },
+          {
+            "group": "Developer Tools",
+            "pages": [
+              "plugins/stripe",
+              "plugins/tavily",
+              "plugins/exa",
+              "plugins/hackernews"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "50+ pre-built integrations (Slack, GitHub, Linear, Gmail, HubSpot, and more)",
+    "Four MCP tools that give AI agents discover-inspect-execute access to all integrations",
+    "Automatic OAuth token refresh and credential encryption (envelope encryption with KEK/DEK)",
+    "Single webhook endpoint with automatic routing and signature verification",
+    "Local database caching — data lives in your own database, not a third-party",
+    "Multi-tenancy support via withTenant() with type-level enforcement",
+    "Before/after hooks on API calls and webhook events for custom logic",
+    "Consistent TypeScript API: corsair.[plugin].api.[resource].[action]()",
+    "Compatible with Anthropic SDK, Claude Agent SDK, OpenAI Agents, Vercel AI, and Mastra"
+  ],
+  "publicApiSurface": [
+    "createCorsair({ plugins, database, kek, multiTenancy })",
+    "corsair.withTenant(tenantId)",
+    "corsair.[plugin].api.[resource].[action](args)",
+    "corsair.[plugin].db.[resource].search/list/findByResourceId(args)",
+    "processWebhook(corsair, headers, body, options)",
+    "setupCorsair(options)",
+    "executePermission(permission)",
+    "AnthropicProvider.build({ corsair })",
+    "ClaudeProvider.build({ corsair })",
+    "OpenAIAgentsProvider.build({ corsair, tool })",
+    "MastraProvider.build({ corsair })",
+    "createBaseMcpServer({ corsair })",
+    "createMcpRouter(factory)",
+    "createVercelAiMcpClient({ url })",
+    "getOpenAIMcpConfig(url)",
+    "corsair_setup MCP tool",
+    "list_operations MCP tool",
+    "get_schema MCP tool",
+    "run_script MCP tool"
+  ]
+}

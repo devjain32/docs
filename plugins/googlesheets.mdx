@@ -1,0 +1,300 @@
+---
+title: "Google Sheets plugin: read and write spreadsheet data"
+description: "Connect Google Sheets to your Corsair agent. Append, update, and read rows, manage sheets within a spreadsheet, and react to row changes via webhooks."
+---
+
+The Google Sheets plugin lets your Corsair agent read and write data in Google Sheets spreadsheets. You can append rows, update existing rows by index or key match, read ranges, create and delete sheets, and receive webhook events when data changes.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/googlesheets
+```
+```bash pnpm
+pnpm install @corsair-dev/googlesheets
+```
+```bash yarn
+yarn add @corsair-dev/googlesheets
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { googlesheets } from "@corsair-dev/googlesheets";
+
+export const corsair = createCorsair({
+  plugins: [
+    googlesheets({
+      authType: "oauth_2",
+    }),
+  ],
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'oauth_2'` | Authentication method. Defaults to `'oauth_2'` |
+| `credentials` | `object` | OAuth credentials (`clientId`, `clientSecret`) |
+| `hooks` | `object` | Per-endpoint hooks for custom logic |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+
+## Credentials
+
+The plugin authenticates exclusively via OAuth 2.0. You need a Google Cloud project with the Sheets API enabled.
+
+<Steps>
+  <Step title="Create a Google Cloud project">
+    Go to [Google Cloud Console](https://console.cloud.google.com/), click **Select a project → New Project**, and create a project.
+  </Step>
+  <Step title="Enable the Google Sheets API">
+    Navigate to **APIs & Services → Library**, search for **Google Sheets API**, and click **Enable**.
+  </Step>
+  <Step title="Create OAuth 2.0 credentials">
+    Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**. Configure the consent screen, add the scope `https://www.googleapis.com/auth/spreadsheets`, and select **Web application**. Add your redirect URI (e.g. `https://yourapp.com/auth/googlesheets/callback`). Copy the **Client ID** and **Client Secret**.
+  </Step>
+  <Step title="Store credentials and run the OAuth flow">
+    ```bash
+    pnpm corsair setup --googlesheets client_id=your-client-id client_secret=your-client-secret
+    pnpm corsair auth --plugin=googlesheets
+    ```
+    Open the printed authorization URL in a browser. After you approve, tokens are saved automatically.
+  </Step>
+</Steps>
+
+| Credential | Required for | Where to find |
+|------------|-------------|---------------|
+| Client ID | OAuth 2.0 | Cloud Console → APIs & Services → Credentials |
+| Client Secret | OAuth 2.0 | Cloud Console → APIs & Services → Credentials |
+| Access Token | OAuth 2.0 | Obtained automatically after OAuth flow |
+| Refresh Token | OAuth 2.0 | Obtained automatically after OAuth flow |
+
+## API reference
+
+### Spreadsheets
+
+**Create a spreadsheet**
+
+```ts
+const spreadsheet = await corsair.googlesheets.api.spreadsheets.create({
+  properties: { title: "Q2 Analytics" },
+});
+```
+
+**Delete a spreadsheet**
+
+```ts
+await corsair.googlesheets.api.spreadsheets.delete({
+  spreadsheetId: "spreadsheet-id",
+});
+```
+
+### Sheets
+
+**Read rows**
+
+```ts
+const rows = await corsair.googlesheets.api.sheets.getRows({
+  spreadsheetId: "spreadsheet-id",
+  sheetName: "Sheet1",
+  range: "A1:D100",
+});
+```
+
+**Append a row**
+
+```ts
+await corsair.googlesheets.api.sheets.appendRow({
+  spreadsheetId: "spreadsheet-id",
+  sheetName: "Sheet1",
+  values: ["Alice", "alice@example.com", 42],
+  valueInputOption: "USER_ENTERED",
+});
+```
+
+**Append or update a row by key**
+
+Use this to upsert rows — if a row with a matching key value already exists it will be updated; otherwise a new row is appended.
+
+```ts
+await corsair.googlesheets.api.sheets.appendOrUpdateRow({
+  spreadsheetId: "spreadsheet-id",
+  sheetName: "Sheet1",
+  keyColumn: "Email",
+  keyValue: "alice@example.com",
+  values: ["Alice", "alice@example.com", 43],
+});
+```
+
+**Update a row**
+
+```ts
+await corsair.googlesheets.api.sheets.updateRow({
+  spreadsheetId: "spreadsheet-id",
+  sheetName: "Sheet1",
+  rowIndex: 2,
+  values: ["Alice Updated", "alice@example.com", 43],
+});
+```
+
+**Clear a sheet or range**
+
+```ts
+await corsair.googlesheets.api.sheets.clearSheet({
+  spreadsheetId: "spreadsheet-id",
+  sheetName: "Sheet1",
+  range: "A2:Z1000",
+});
+```
+
+**Create a sheet**
+
+```ts
+await corsair.googlesheets.api.sheets.createSheet({
+  spreadsheetId: "spreadsheet-id",
+  title: "June Data",
+});
+```
+
+**Delete a sheet**
+
+```ts
+await corsair.googlesheets.api.sheets.deleteSheet({
+  spreadsheetId: "spreadsheet-id",
+  sheetId: 0,
+});
+```
+
+**Delete rows or columns**
+
+```ts
+await corsair.googlesheets.api.sheets.deleteRowsOrColumns({
+  spreadsheetId: "spreadsheet-id",
+  sheetId: 0,
+  dimension: "ROWS",
+  startIndex: 1,
+  endIndex: 5,
+});
+```
+
+## Database
+
+The plugin caches spreadsheet structure and row data locally for fast queries without API calls.
+
+**Synced entities:** `spreadsheets`, `sheets`, `rows`
+
+**Query spreadsheets**
+
+```ts
+const spreadsheets = await corsair.googlesheets.db.spreadsheets.search({
+  data: { title: "Q2 Analytics" },
+});
+```
+
+**Spreadsheets schema**
+
+```ts
+{
+  spreadsheetId: string;
+  title?: string;
+  spreadsheetUrl?: string;
+  createdAt?: Date;
+}
+```
+
+**Query sheets**
+
+```ts
+const sheets = await corsair.googlesheets.db.sheets.search({
+  data: { spreadsheetId: "spreadsheet-id" },
+});
+```
+
+**Query rows**
+
+```ts
+const rows = await corsair.googlesheets.db.rows.search({
+  data: { spreadsheetId: "spreadsheet-id" },
+});
+```
+
+**Rows schema**
+
+```ts
+{
+  rowId: string;
+  spreadsheetId: string;
+  sheetName?: string;
+  range?: string;
+  values?: Array<string | number | boolean | null>;
+  createdAt?: Date;
+}
+```
+
+## Webhooks
+
+The plugin processes sheet change notifications automatically. Register your webhook route:
+
+```ts title="app/api/webhook/route.ts"
+import { processWebhook } from "corsair";
+import { corsair } from "@/server/corsair";
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+### `rows.rowAdded`
+
+Fires when a row is added to a sheet.
+
+### `rows.rowUpdated`
+
+Fires when an existing row is updated.
+
+### `rows.rowAddedOrUpdated`
+
+Fires on either a row addition or update.
+
+```ts title="corsair.ts"
+googlesheets({
+  webhookHooks: {
+    rows: {
+      rowAdded: {
+        after: async (ctx, result) => {
+          console.log("New row:", result.data);
+        },
+      },
+      rowUpdated: {
+        after: async (ctx, result) => {
+          console.log("Row updated:", result.data);
+        },
+      },
+    },
+  },
+})
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Google Drive plugin" icon="folder" href="/plugins/googledrive">
+    Upload and manage files in Google Drive.
+  </Card>
+  <Card title="Google Calendar plugin" icon="calendar" href="/plugins/googlecalendar">
+    Manage calendar events and check availability.
+  </Card>
+  <Card title="Database" icon="database" href="/concepts/database">
+    Learn about Corsair's local database and querying patterns.
+  </Card>
+  <Card title="Webhooks" icon="webhook" href="/concepts/webhooks">
+    Understand how Corsair routes and verifies incoming webhooks.
+  </Card>
+</CardGroup>

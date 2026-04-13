@@ -1,0 +1,174 @@
+---
+title: "Database: Four Tables That Power Every Integration"
+description: "Learn how Corsair stores data across four fixed tables, how to query it using the db namespace, and how to configure SQLite or PostgreSQL as your backend."
+---
+
+No matter how many integrations you add, Corsair uses exactly four tables. You never write migration files when you add a new plugin, and your schema stays predictable regardless of how many services you connect.
+
+## The Four Tables
+
+### `corsair_integrations`
+
+This table holds a row for each integration you've enabled. It stores the integration's name and configuration, along with its encrypted Data Encryption Key (DEK).
+
+```sql
+-- Example row
+id:         "github"
+name:       "GitHub"
+config:     {}
+dek:        "<encrypted>"
+created_at: ...
+updated_at: ...
+```
+
+### `corsair_accounts`
+
+This table holds one row per tenant-integration combination. If multi-tenancy is disabled, there is one row per integration. If it's enabled, each user who connects an integration gets their own row.
+
+```sql
+-- Example rows (multi-tenancy enabled)
+id: "acc_abc", tenant_id: "user_123", integration_id: "github", config: { ... }
+id: "acc_xyz", tenant_id: "user_456", integration_id: "github", config: { ... }
+```
+
+Each row stores the tenant's encrypted credentials in `config` and its own `dek` column.
+
+### `corsair_entities`
+
+This table stores every piece of data fetched from your integrations — repositories, issues, Slack messages, Linear tickets — all in one place. Each row has an `entity_type` that identifies what kind of resource it is, an `entity_id` from the source API, and a `data` column that holds the full resource payload.
+
+```sql
+-- Example row
+id:          "ent_789"
+account_id:  "acc_abc"
+entity_id:   "repo_456"
+entity_type: "repositories"
+version:     "1"
+data:        { "name": "hello-world", "openIssuesCount": 3, ... }
+```
+
+When a webhook arrives saying a resource was updated, Corsair updates the corresponding row here. When you call a live API endpoint, Corsair can also store the result. Your data is never stale.
+
+### `corsair_events`
+
+This table is an append-only log of all events that have passed through Corsair — API responses, webhook payloads, and state transitions. Use it for auditing, debugging, or replaying a resource's history.
+
+```sql
+-- Example rows
+id: "evt_1", account_id: "acc_abc", event_type: "webhook.received", payload: { ... }
+id: "evt_2", account_id: "acc_abc", event_type: "api.response",     payload: { ... }
+```
+
+## Querying Data
+
+Each plugin exposes a `db` namespace with typed query methods. Use these instead of writing raw SQL to get full type safety and automatic tenant scoping.
+
+### `search`
+
+Query by data fields. Supports exact matches and partial string matches with `contains`:
+
+```ts title="example.ts"
+// Find all GitHub repos — no network request
+const repos = await corsair.github.db.repositories.search({});
+
+// Filter by a specific field
+const results = await corsair.slack.db.messages.search({
+    data: { channel: 'C0123456789' },
+    limit: 20,
+});
+
+// Partial string match
+const channels = await corsair.slack.db.channels.search({
+    data: { name: { contains: 'general' } },
+});
+```
+
+### `list`
+
+Retrieve a paginated list of entities for a resource type:
+
+```ts title="example.ts"
+// List Slack messages, newest first
+const messages = await corsair.slack.db.messages.list({ limit: 50 });
+```
+
+### `findByResourceId`
+
+Look up a single entity by its ID from the source API:
+
+```ts title="example.ts"
+// Find a specific Slack message by its message timestamp ID
+const message = await corsair.slack.db.messages.findByResourceId('msg_123');
+```
+
+## Foreign Keys
+
+Because Corsair keeps `corsair_entities` up to date through API calls and webhooks, you can create foreign keys from your own tables to it. Your references will always point to current data:
+
+```sql
+-- Your application table referencing a Corsair entity
+CREATE TABLE my_tickets (
+    id          UUID PRIMARY KEY,
+    entity_id   TEXT REFERENCES corsair_entities(id),
+    notes       TEXT,
+    created_at  TIMESTAMPTZ DEFAULT NOW()
+);
+```
+
+## Database Configuration
+
+Pass a database connection to `createCorsair`. Corsair works with SQLite (via `better-sqlite3`) and PostgreSQL (via `pg`):
+
+<Tabs>
+  <Tab title="SQLite">
+    ```ts title="src/server/corsair.ts"
+    import 'dotenv/config';
+    import Database from 'better-sqlite3';
+    import { createCorsair } from 'corsair';
+
+    const db = new Database('corsair.db');
+
+    export const corsair = createCorsair({
+        plugins: [...],
+        database: db,
+        kek: process.env.CORSAIR_KEK!,
+    });
+    ```
+
+    SQLite is a good choice for local development and single-server deployments. The database is a single file on disk — no separate service to run.
+  </Tab>
+  <Tab title="PostgreSQL">
+    ```ts title="src/server/corsair.ts"
+    import 'dotenv/config';
+    import { Pool } from 'pg';
+    import { createCorsair } from 'corsair';
+
+    const db = new Pool({ connectionString: process.env.DATABASE_URL });
+
+    export const corsair = createCorsair({
+        plugins: [...],
+        database: db,
+        kek: process.env.CORSAIR_KEK!,
+    });
+    ```
+
+    PostgreSQL is recommended for production. Use `JSONB` columns (automatically used when PostgreSQL is detected) for efficient data field queries.
+  </Tab>
+</Tabs>
+
+<Note>
+Adding new plugins never changes your schema. All integrations write into the same four tables using the `entity_type` column to distinguish resource kinds.
+</Note>
+
+## No Table Bloat
+
+Every integration — Slack, Linear, GitHub, Gmail, and any custom plugin — uses the same four tables. You'll never need to run a schema migration when you add a new plugin. Your database stays clean and queryable with the same tooling regardless of how many services you connect.
+
+<CardGroup cols={2}>
+  <Card title="Webhooks" icon="webhook" href="/concepts/webhooks">
+    See how incoming webhook events update the corsair_entities and corsair_events tables automatically.
+  </Card>
+  <Card title="Multi-Tenancy" icon="users" href="/concepts/multi-tenancy">
+    Learn how Corsair scopes every database read and write to the correct tenant.
+  </Card>
+</CardGroup>

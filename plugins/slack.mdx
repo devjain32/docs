@@ -1,0 +1,362 @@
+---
+title: "Slack plugin: send messages and manage channels"
+description: "Connect your agent to Slack. Send messages, query channels and users, react to events in real time, and sync workspace data to your local database."
+---
+
+The Slack plugin gives your agent or app full access to a Slack workspace. You can send and update messages, manage channels, handle file uploads, and react to real-time events like new messages, reactions, and team joins — all without writing authentication or webhook-verification code.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/slack
+```
+```bash pnpm
+pnpm add @corsair-dev/slack
+```
+```bash yarn
+yarn add @corsair-dev/slack
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```typescript title="corsair.ts"
+import { createCorsair } from 'corsair';
+import { slack } from '@corsair-dev/slack';
+import Database from 'better-sqlite3';
+
+export const corsair = createCorsair({
+  plugins: [slack()],
+  database: new Database('corsair.db'),
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+The plugin accepts these options:
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key' \| 'oauth_2'` | Auth method (default: `'api_key'`) |
+| `key` | `string` | Bot token — prefer DB storage in production |
+| `signingSecret` | `string` | Webhook signing secret — prefer DB storage in production |
+| `hooks` | `object` | Logic that runs before/after API calls |
+| `webhookHooks` | `object` | Logic that runs before/after webhook events |
+| `errorHandlers` | `object` | Custom error handling per error type |
+
+## Credentials
+
+<Tabs>
+  <Tab title="Bot token (API key)">
+    The default auth type. Create a Slack app, install it to your workspace, and copy the bot token.
+
+    <Steps>
+      <Step title="Create a Slack app">
+        Go to [api.slack.com/apps](https://api.slack.com/apps), click **Create New App → From scratch**, and select your workspace.
+      </Step>
+      <Step title="Add bot token scopes">
+        Under **OAuth & Permissions → Bot Token Scopes**, add the scopes your agent needs: `chat:write`, `channels:read`, `users:read`, `files:read`, `reactions:write`.
+      </Step>
+      <Step title="Install the app">
+        Click **Install to Workspace** at the top of the OAuth & Permissions page and approve.
+      </Step>
+      <Step title="Copy and store the token">
+        Copy the **Bot User OAuth Token** (starts with `xoxb-`) and store it:
+
+        ```bash
+        pnpm corsair setup --slack bot_token=xoxb-your-bot-token
+        ```
+      </Step>
+    </Steps>
+
+    To also verify incoming webhooks, copy the **Signing Secret** from the app settings and run:
+
+    ```bash
+    pnpm corsair setup --slack webhook_signature=your-signing-secret
+    ```
+  </Tab>
+  <Tab title="OAuth 2.0">
+    Use OAuth when users connect their own Slack workspaces (multi-tenant apps).
+
+    ```typescript title="corsair.ts"
+    slack({ authType: 'oauth_2' })
+    ```
+
+    Store your OAuth app credentials and start the flow:
+
+    ```bash
+    pnpm corsair setup --slack client_id=your-client-id client_secret=your-client-secret
+    pnpm corsair auth --plugin=slack
+    ```
+
+    The CLI prints an authorization URL. Once the user approves, tokens are stored automatically per tenant. See [Multi-Tenancy](/concepts/multi-tenancy) for the full setup.
+  </Tab>
+</Tabs>
+
+## API reference
+
+### Messages
+
+**Send a message**
+
+```typescript
+await corsair.slack.api.messages.post({
+  channel: 'C1234567890',
+  text: 'Hello from Corsair!',
+});
+```
+
+<Note>
+Slack's API requires channel IDs (e.g. `C1234567890`), not names like `#general`. Call `corsair.slack.api.channels.list()` once to get the IDs.
+</Note>
+
+**Send a message with blocks**
+
+```typescript
+await corsair.slack.api.messages.post({
+  channel: 'C1234567890',
+  blocks: [
+    {
+      type: 'section',
+      text: { type: 'mrkdwn', text: '*Hello* from Corsair!' },
+    },
+  ],
+});
+```
+
+**Update a message**
+
+```typescript
+await corsair.slack.api.messages.update({
+  channel: 'C1234567890',
+  ts: '1234567890.123456',
+  text: 'Updated message text',
+});
+```
+
+**Delete a message**
+
+```typescript
+await corsair.slack.api.messages.delete({
+  channel: 'C1234567890',
+  ts: '1234567890.123456',
+});
+```
+
+**Search messages**
+
+```typescript
+const results = await corsair.slack.api.messages.search({
+  query: 'important announcement',
+  sort: 'timestamp',
+  sort_dir: 'desc',
+});
+```
+
+### Channels
+
+**List channels**
+
+```typescript
+const channels = await corsair.slack.api.channels.list({
+  exclude_archived: true,
+  limit: 100,
+});
+```
+
+**Get channel history**
+
+```typescript
+const history = await corsair.slack.api.channels.getHistory({
+  channel: 'C1234567890',
+  limit: 50,
+});
+```
+
+**Create a channel**
+
+```typescript
+const result = await corsair.slack.api.channels.create({
+  name: 'project-updates',
+  is_private: false,
+});
+```
+
+**Invite a user**
+
+```typescript
+await corsair.slack.api.channels.invite({
+  channel: 'C1234567890',
+  users: 'U1234567890',
+});
+```
+
+### Users
+
+**List users**
+
+```typescript
+const users = await corsair.slack.api.users.list({ limit: 100 });
+```
+
+**Get a user's profile**
+
+```typescript
+const profile = await corsair.slack.api.users.getProfile({
+  user: 'U1234567890',
+});
+```
+
+### Reactions
+
+**Add a reaction**
+
+```typescript
+await corsair.slack.api.reactions.add({
+  channel: 'C1234567890',
+  timestamp: '1234567890.123456',
+  name: 'thumbsup',
+});
+```
+
+### Files
+
+**Upload a file**
+
+```typescript
+await corsair.slack.api.files.upload({
+  channels: 'C1234567890',
+  content: 'File content here',
+  filename: 'report.txt',
+  title: 'Weekly Report',
+});
+```
+
+## Database
+
+Corsair automatically syncs Slack data to your local database whenever you make API calls. Query it instantly without hitting rate limits.
+
+**Synced entities:** `messages`, `channels`, `users`, `files`, `userGroups`
+
+```typescript
+// Find a channel by name
+const channels = await corsair.slack.db.channels.search({
+  data: { name: 'general' },
+});
+
+// Find messages in a channel
+const messages = await corsair.slack.db.messages.search({
+  data: { channel: 'C1234567890' },
+  limit: 50,
+});
+
+// Find a user by email
+const users = await corsair.slack.db.users.search({
+  data: { email: 'alice@example.com' },
+});
+
+// Find files by type
+const pdfs = await corsair.slack.db.files.search({
+  data: { filetype: 'pdf' },
+});
+```
+
+<Tip>
+Query the database first, then fall back to the API only when the data isn't cached yet. This avoids redundant API calls and keeps you inside rate limits.
+</Tip>
+
+## Webhooks
+
+Point your Slack app's **Event Subscriptions** URL to your Corsair webhook endpoint. Corsair verifies the signature automatically.
+
+**Webhook endpoint**
+
+```typescript title="app/api/webhook/route.ts"
+import { processWebhook } from 'corsair';
+import { corsair } from '@/server/corsair';
+import type { NextRequest } from 'next/server';
+import { NextResponse } from 'next/server';
+
+export async function POST(request: NextRequest) {
+  const headers: Record<string, string> = {};
+  request.headers.forEach((value, key) => { headers[key] = value; });
+
+  const body = request.headers.get('content-type')?.includes('application/json')
+    ? await request.json()
+    : await request.text();
+
+  const tenantId = new URL(request.url).searchParams.get('tenantId') ?? undefined;
+  const result = await processWebhook(corsair, headers, body, { tenantId });
+
+  if (!result.response) {
+    return NextResponse.json({ success: false }, { status: 404 });
+  }
+  return NextResponse.json(result.response);
+}
+```
+
+**Handle events with `webhookHooks`**
+
+```typescript title="corsair.ts"
+slack({
+  webhookHooks: {
+    messages: {
+      message: {
+        after: async (ctx, result) => {
+          // Skip bot messages
+          if (result.data.bot_id) return;
+          console.log(`Message from ${result.data.user}: ${result.data.text}`);
+        },
+      },
+    },
+    users: {
+      teamJoin: {
+        after: async (ctx, result) => {
+          const user = result.data.user;
+          const dm = await ctx.api.channels.open({ users: user.id });
+          await ctx.api.messages.post({
+            channel: dm.channel.id,
+            text: `Welcome to the team, ${user.real_name}!`,
+          });
+        },
+      },
+    },
+  },
+})
+```
+
+**Available webhook events**
+
+| Event | Trigger |
+|-------|---------|
+| `messages.message` | New or updated message in a channel |
+| `channels.created` | New channel created |
+| `reactions.added` | Reaction added to a message |
+| `users.teamJoin` | New user joined the workspace |
+| `users.userChange` | User profile updated |
+| `files.created` | File uploaded |
+| `files.shared` | File shared to a channel |
+| `challenge.challenge` | URL verification (handled automatically) |
+
+<Note>
+Use an event system like Inngest for any work you do inside webhook hooks. Calling other Corsair API methods directly inside a hook can cause issues under load.
+</Note>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Core concepts: auth" icon="key" href="/concepts/auth">
+    How Corsair stores and refreshes credentials.
+  </Card>
+  <Card title="Core concepts: webhooks" icon="webhook" href="/concepts/webhooks">
+    How webhook routing and verification work.
+  </Card>
+  <Card title="Core concepts: database" icon="database" href="/concepts/database">
+    Querying synced data from your local database.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Connect multiple Slack workspaces in one app.
+  </Card>
+</CardGroup>

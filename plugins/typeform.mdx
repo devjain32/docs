@@ -1,0 +1,207 @@
+---
+title: "Typeform plugin: forms, responses, and submissions"
+description: "Connect Typeform to your Corsair agent. List and create forms, read survey responses, and query cached form and response data using OAuth 2.0 authentication."
+---
+
+The Typeform plugin lets your Corsair agent interact with Typeform forms and their responses. You can list and create forms, retrieve submission data, and query synced records locally without making live API calls on every request.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/typeform
+```
+```bash pnpm
+pnpm install @corsair-dev/typeform
+```
+```bash yarn
+yarn add @corsair-dev/typeform
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { typeform } from "@corsair-dev/typeform";
+
+export const corsair = createCorsair({
+  plugins: [typeform()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'oauth_2'` | Authentication method. Defaults to `'oauth_2'` |
+| `webhookSecret` | `string` | Signing secret for verifying incoming webhook payloads |
+| `hooks` | `object` | Per-endpoint hooks for custom logic |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handler overrides |
+
+## Credentials
+
+The plugin authenticates via OAuth 2.0 using a Typeform developer app.
+
+<Steps>
+  <Step title="Create a Typeform app">
+    Log in to [admin.typeform.com](https://admin.typeform.com), go to **User menu → Developer Apps**, and click **Register a new application**. Add a **Redirect URI** (e.g. `http://localhost:<port>` for the CLI flow).
+  </Step>
+  <Step title="Copy client credentials">
+    After registration, copy the **Client ID** and **Client Secret** shown in the app settings.
+  </Step>
+  <Step title="Store credentials and run the OAuth flow">
+    ```bash
+    pnpm corsair setup --typeform client_id=your-client-id client_secret=your-client-secret
+    pnpm corsair auth --plugin=typeform
+    ```
+    Open the printed authorization URL in a browser and approve access. Tokens are saved automatically.
+  </Step>
+</Steps>
+
+**Webhook secret (optional)**
+
+Typeform webhooks can be configured per form. Store your webhook secret if you use them:
+
+```bash
+pnpm corsair setup --typeform webhook_signature=your-webhook-secret
+```
+
+| Credential | Required for | Where to find |
+|------------|-------------|---------------|
+| Client ID | OAuth 2.0 | Developer Apps → App settings |
+| Client Secret | OAuth 2.0 | Developer Apps → App settings |
+
+## API reference
+
+**List all forms**
+
+```ts
+const forms = await corsair.typeform.api.forms.list({});
+```
+
+**Create a form**
+
+```ts
+await corsair.typeform.api.forms.create({
+  title: "Customer Feedback",
+  fields: [
+    { type: "short_text", title: "What did you think of the product?" },
+  ],
+});
+```
+
+**Get form responses**
+
+```ts
+const responses = await corsair.typeform.api.responses.list({
+  formId: "form-id",
+});
+```
+
+**Get the current authenticated user**
+
+```ts
+const me = await corsair.typeform.api.me.get({});
+```
+
+**Multi-tenancy**
+
+```ts
+const tenant = corsair.withTenant("user-123");
+const forms = await tenant.typeform.api.forms.list({});
+```
+
+## Database
+
+The plugin syncs form definitions and responses locally for fast queries.
+
+**Synced entities:** `forms`, `responses`
+
+**Query forms**
+
+```ts
+const forms = await corsair.typeform.db.forms.search({ data: {} });
+
+const feedbackForm = await corsair.typeform.db.forms.search({
+  data: { title: "Customer Feedback" },
+});
+```
+
+**Forms schema**
+
+```ts
+{
+  id: string;
+  title: string;
+  type?: string;
+  createdAt?: string;
+  lastUpdatedAt?: string;
+  _links?: { display?: string };
+  settings?: {
+    language?: string;
+    isPublic?: boolean;
+    progressBar?: string;
+  };
+}
+```
+
+**Query responses**
+
+```ts
+const responses = await corsair.typeform.db.responses.search({
+  data: { formId: "form-id" },
+});
+```
+
+**Responses schema**
+
+```ts
+{
+  id: string;
+  formId: string;
+  landedAt?: string;
+  submittedAt?: string;
+  token?: string;
+  answers?: Array<{
+    field: { id: string; ref: string; type: string };
+    type: string;
+    text?: string;
+    choice?: { id: string; label: string };
+    number?: number;
+    boolean?: boolean;
+    email?: string;
+    url?: string;
+  }>;
+  hidden?: Record<string, string>;
+}
+```
+
+**Multi-tenancy database query**
+
+```ts
+const tenant = corsair.withTenant("user-123");
+const responses = await tenant.typeform.db.responses.search({
+  data: { formId: "form-id" },
+});
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="HubSpot plugin" icon="users" href="/plugins/hubspot">
+    Sync form submissions into HubSpot contacts.
+  </Card>
+  <Card title="Resend plugin" icon="mail" href="/plugins/resend">
+    Email respondents after a form submission.
+  </Card>
+  <Card title="Database" icon="database" href="/concepts/database">
+    Learn about Corsair's local database and querying patterns.
+  </Card>
+  <Card title="Multi-tenancy" icon="building" href="/concepts/multi-tenancy">
+    Scope form and response data to individual users or organizations.
+  </Card>
+</CardGroup>

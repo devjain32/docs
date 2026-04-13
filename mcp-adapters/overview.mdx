@@ -1,0 +1,69 @@
+---
+title: "Connect Corsair to any AI agent framework"
+description: "The @corsair-dev/mcp package gives every major AI framework four tools that let agents discover and call any Corsair-connected API automatically."
+---
+
+The `@corsair-dev/mcp` package is the bridge between Corsair and your agent framework of choice. Install it once, pick your adapter, and your agent gets four tools that cover the entire lifecycle of interacting with any Corsair plugin — from auth through execution — without you hard-coding any endpoint details.
+
+## Install
+
+```bash
+npm install @corsair-dev/mcp
+```
+
+## The four tools
+
+Every adapter exposes the same four tools to the model, regardless of which framework you use.
+
+| Tool | What it does |
+|---|---|
+| `corsair_setup` | Checks auth status and returns credential instructions for any missing integrations |
+| `list_operations` | Lists every available API operation across all loaded plugins (e.g., `github.repositories.list`) |
+| `get_schema` | Returns the full parameter schema for a specific operation so the agent knows what arguments to pass |
+| `run_script` | Executes a JavaScript snippet with `corsair` in scope — this is how the agent calls real APIs |
+
+## How the agent uses them
+
+Your agent follows this four-step pattern automatically on every request. You do not need to orchestrate it manually.
+
+<Steps>
+  <Step title="corsair_setup">
+    The agent checks whether all required credentials are present. If any are missing, it gets plain-language instructions for how to add them.
+  </Step>
+  <Step title="list_operations">
+    The agent discovers every endpoint that your loaded plugins expose — for example, `github.repositories.list`, `slack.messages.post`, or `linear.issues.create`.
+  </Step>
+  <Step title="get_schema">
+    For the specific operation it wants to call, the agent inspects the full parameter schema so it knows exactly what arguments to provide.
+  </Step>
+  <Step title="run_script">
+    The agent executes the operation: `const repos = await corsair.github.api.repositories.list({ type: 'owner' })`. The result is returned as structured text.
+  </Step>
+</Steps>
+
+Because the agent discovers operations at runtime, you never need to update your agent code when you add a new plugin. The next time the agent calls `list_operations`, the new endpoints are already there.
+
+## Choose your adapter
+
+Pick the adapter that matches the framework you are already using. In-process adapters (Anthropic SDK, Claude Agent SDK, OpenAI Agents, Mastra) run entirely inside your Node.js process. HTTP adapters (Vercel AI, OpenAI) require you to run Corsair as a small Express server alongside your application.
+
+<CardGroup cols={2}>
+  <Card title="Anthropic TypeScript SDK" icon="bolt" href="/mcp-adapters/anthropic-sdk">
+    Synchronous `build()`. Pass tools directly to `client.beta.messages.toolRunner`.
+  </Card>
+  <Card title="Claude Agent SDK" icon="robot" href="/mcp-adapters/claude-sdk">
+    Async `build()`. Creates an in-process MCP server — no HTTP transport needed.
+  </Card>
+  <Card title="OpenAI Agents SDK" icon="wand-magic-sparkles" href="/mcp-adapters/openai-agents">
+    Pass the `tool` constructor from `@openai/agents`. Works with `Agent` and `run()`.
+  </Card>
+  <Card title="Vercel AI SDK" icon="globe" href="/mcp-adapters/vercel-ai">
+    HTTP transport. Run Corsair as an Express MCP server and connect with `createVercelAiMcpClient`.
+  </Card>
+  <Card title="Mastra" icon="layer-group" href="/mcp-adapters/mastra">
+    Async `build()`. Returns standard Mastra `createTool` instances, ready for any Mastra agent.
+  </Card>
+  <Card title="OpenAI API" icon="globe" href="/mcp-adapters/openai">
+    HTTP transport. Same Express server as Vercel AI. Use `getOpenAIMcpConfig` with `client.responses.create`.
+  </Card>
+</CardGroup>

@@ -1,0 +1,99 @@
+---
+title: "Use Corsair with OpenAI Agents SDK"
+description: "Wire Corsair into the OpenAI Agents SDK using OpenAIAgentsProvider. Pass the tool constructor from @openai/agents and run agents with full tool-call support."
+---
+
+The `OpenAIAgentsProvider` adapter wraps Corsair's four tools in the format expected by the `@openai/agents` SDK. Because the OpenAI Agents SDK is a direct import (not an optional peer dependency), `build()` is synchronous. You pass the `tool` function from `@openai/agents` as an option so the provider can use the SDK's own constructor to wrap each tool — this keeps the resulting tool objects fully typed and compatible with the Agents SDK runtime.
+
+## Install
+
+```bash
+npm install @openai/agents @corsair-dev/mcp
+```
+
+## Usage
+
+<Steps>
+  <Step title="Build the tools">
+    Import `tool` from `@openai/agents` and pass it to `provider.build()` alongside your Corsair instance. The provider uses `tool` to wrap each Corsair tool in the correct format for the Agents SDK.
+
+    ```ts title="agent.ts"
+    import { OpenAIAgentsProvider } from '@corsair-dev/mcp';
+    import { tool } from '@openai/agents';
+    import { corsair } from './corsair';
+
+    const provider = new OpenAIAgentsProvider();
+    const tools = provider.build({ corsair, tool }); // synchronous
+    ```
+  </Step>
+  <Step title="Create the agent">
+    Pass the tools to `new Agent()`. Include instructions that tell the model how to use the Corsair tools — this improves reliability, especially for the `list_operations` → `get_schema` → `run_script` discovery pattern.
+
+    ```ts title="agent.ts"
+    import { Agent } from '@openai/agents';
+
+    const agent = new Agent({
+        name: 'corsair-agent',
+        model: 'gpt-4.1',
+        instructions:
+            'You have access to Corsair tools. Use list_operations to discover ' +
+            'available APIs, get_schema to understand arguments, and run_script ' +
+            'to execute them.',
+        tools,
+    });
+    ```
+  </Step>
+  <Step title="Run the agent">
+    Call `run()` with the agent and a prompt. Await the result and read `finalOutput`.
+
+    ```ts title="agent.ts"
+    import { run } from '@openai/agents';
+
+    const result = await run(agent, 'List my GitHub repos with the most open issues.');
+    console.log(result.finalOutput);
+    ```
+  </Step>
+</Steps>
+
+## Full example
+
+```ts title="agent.ts"
+import { OpenAIAgentsProvider } from '@corsair-dev/mcp';
+import { Agent, run, tool } from '@openai/agents';
+import { corsair } from './corsair';
+
+const provider = new OpenAIAgentsProvider();
+const tools = provider.build({ corsair, tool });
+
+const agent = new Agent({
+    name: 'corsair-agent',
+    model: 'gpt-4.1',
+    instructions:
+        'You have access to Corsair tools. Use list_operations to discover ' +
+        'available APIs, get_schema to understand arguments, and run_script ' +
+        'to execute them.',
+    tools,
+});
+
+const result = await run(agent, 'List my GitHub repos with the most open issues.');
+console.log(result.finalOutput);
+```
+
+## Why `tool` is passed as an option
+
+The `OpenAIAgentsProvider` accepts the `tool` function as a parameter rather than importing it internally. This avoids making `@openai/agents` a hard dependency of `@corsair-dev/mcp`, which would force every user to install it regardless of their framework. By passing `tool` in, you bring the dependency — and the provider stays lean.
+
+```ts
+// The build() options type:
+type OpenAIAgentsProviderOptions = BaseMcpOptions & {
+    tool: typeof AgentsTool;
+};
+```
+
+## How arguments are handled
+
+The adapter normalizes model output before passing it to each tool handler. Models sometimes flatten nested arguments to the top level. When a tool has an `args` parameter and the model omits it, the adapter collects any unrecognized keys and merges them into `args` automatically — so your tools receive well-shaped input even when the model is imprecise.
+
+<Note>
+  `build()` is **synchronous**. You can call it at startup and reuse the `tools` array across multiple `run()` calls.
+</Note>

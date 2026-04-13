@@ -1,0 +1,225 @@
+---
+title: "Intercom plugin: contacts, conversations, and articles"
+description: "Connect Intercom to your Corsair agent. List and search contacts, read and reply to conversations, manage help center articles, and query cached data locally."
+---
+
+The Intercom plugin gives your Corsair agent access to your Intercom workspace. You can search and manage contacts (leads and users), read and reply to conversations, create help center articles, and query synced data from the local database without making live API calls.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/intercom
+```
+```bash pnpm
+pnpm install @corsair-dev/intercom
+```
+```bash yarn
+yarn add @corsair-dev/intercom
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { intercom } from "@corsair-dev/intercom";
+
+export const corsair = createCorsair({
+  plugins: [intercom()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Authentication method. Defaults to `'api_key'` |
+| `key` | `string` | Access token. If omitted, the token is read from the database |
+| `webhookSecret` | `string` | Client secret for verifying incoming webhook signatures |
+| `hooks` | `object` | Per-endpoint hooks for custom logic |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handler overrides |
+
+## Credentials
+
+The plugin uses an Intercom access token for authentication.
+
+<Steps>
+  <Step title="Create an Intercom app">
+    Log in to [app.intercom.com](https://app.intercom.com), go to **Settings → Integrations → Developer Hub**, and click **New App**. Select your workspace.
+  </Step>
+  <Step title="Copy your access token">
+    In your app settings, go to the **Authentication** tab and copy the **Access Token**.
+  </Step>
+  <Step title="Store the credential">
+    ```bash
+    pnpm corsair setup --intercom api_key=your-access-token
+    ```
+  </Step>
+</Steps>
+
+**Webhook signature (optional)**
+
+If you configure webhooks, use the app's **Client Secret** (found in **Basic Info**) as the signing secret:
+
+```bash
+pnpm corsair setup --intercom webhook_signature=your-client-secret
+```
+
+| Credential | Required for | Where to find |
+|------------|-------------|---------------|
+| Access Token | API calls | Developer Hub → App → Authentication |
+| Client Secret | Webhook verification | Developer Hub → App → Basic Info |
+
+## API reference
+
+**List contacts**
+
+```ts
+const contacts = await corsair.intercom.api.contacts.list({});
+```
+
+**Search contacts**
+
+```ts
+const results = await corsair.intercom.api.contacts.search({
+  query: {
+    field: "email",
+    operator: "=",
+    value: "user@example.com",
+  },
+});
+```
+
+**List open conversations**
+
+```ts
+const conversations = await corsair.intercom.api.conversations.list({
+  open: true,
+});
+```
+
+**Reply to a conversation**
+
+```ts
+await corsair.intercom.api.conversations.reply({
+  conversationId: "conv-id",
+  body: "Thanks for reaching out! We'll look into this right away.",
+  type: "admin",
+});
+```
+
+**Create a help center article**
+
+```ts
+await corsair.intercom.api.articles.create({
+  title: "Getting started",
+  body: "<p>Welcome to our product...</p>",
+  state: "published",
+});
+```
+
+**Multi-tenancy**
+
+```ts
+const tenant = corsair.withTenant("workspace-123");
+const conversations = await tenant.intercom.api.conversations.list({});
+```
+
+## Database
+
+The plugin syncs data locally so you can query it without API calls.
+
+**Synced entities:** `contacts`, `conversations`, `companies`, `articles`, `admins`
+
+**Query contacts**
+
+```ts
+const contacts = await corsair.intercom.db.contacts.search({
+  data: { email: "user@example.com" },
+});
+
+// Find all leads
+const leads = await corsair.intercom.db.contacts.search({
+  data: { role: "lead" },
+});
+```
+
+**Contacts schema**
+
+```ts
+{
+  id: string;
+  role?: "user" | "lead";
+  email?: string;
+  name?: string;
+  phone?: string;
+  avatar?: string;
+  createdAt?: number;
+  updatedAt?: number;
+  lastSeenAt?: number;
+  signedUpAt?: number;
+  externalId?: string;
+  unsubscribedFromEmails?: boolean;
+}
+```
+
+**Query conversations**
+
+```ts
+const open = await corsair.intercom.db.conversations.search({
+  data: { state: "open" },
+});
+```
+
+**Conversations schema**
+
+```ts
+{
+  id: string;
+  state?: "open" | "closed" | "snoozed";
+  open?: boolean;
+  read?: boolean;
+  createdAt?: number;
+  updatedAt?: number;
+  waitingSince?: number;
+  contactId?: string;
+  assigneeId?: string;
+  source?: { type: string; subject?: string; body?: string };
+}
+```
+
+**Query companies**
+
+```ts
+const companies = await corsair.intercom.db.companies.search({
+  data: { name: "Acme Corp" },
+});
+```
+
+**Multi-tenancy database query**
+
+```ts
+const tenant = corsair.withTenant("workspace-123");
+const contacts = await tenant.intercom.db.contacts.search({ data: {} });
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="HubSpot plugin" icon="users" href="/plugins/hubspot">
+    Manage CRM contacts, deals, and tickets in HubSpot.
+  </Card>
+  <Card title="Typeform plugin" icon="list" href="/plugins/typeform">
+    Read form responses and manage Typeform forms.
+  </Card>
+  <Card title="Database" icon="database" href="/concepts/database">
+    Learn about Corsair's local database and querying patterns.
+  </Card>
+  <Card title="Multi-tenancy" icon="building" href="/concepts/multi-tenancy">
+    Learn how to scope requests to individual tenants.
+  </Card>
+</CardGroup>

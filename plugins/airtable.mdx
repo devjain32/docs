@@ -1,0 +1,304 @@
+---
+title: "Airtable plugin: manage bases, records, and webhooks"
+description: "Connect your AI agent to Airtable to read, create, update, and delete records across any base — with webhook support for real-time change events."
+---
+
+The Airtable plugin lets you read and write Airtable records programmatically from your agent or application. You can search records using Airtable formulas, create and upsert rows, react to record changes via webhooks, and query cached data without hitting the API on every request.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/airtable
+```
+```bash pnpm
+pnpm install @corsair-dev/airtable
+```
+```bash yarn
+yarn add @corsair-dev/airtable
+```
+</CodeGroup>
+
+## Configuration
+
+Add the Airtable plugin to your `createCorsair()` call:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { airtable } from "@corsair-dev/airtable";
+
+export const corsair = createCorsair({
+  plugins: [
+    airtable({
+      key: process.env.AIRTABLE_API_KEY,
+      webhookSecret: process.env.AIRTABLE_WEBHOOK_SECRET,
+    }),
+  ],
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Authentication method (defaults to `'api_key'`) |
+| `key` | `string` | Personal access token. Uses stored credentials if omitted. |
+| `webhookSecret` | `string` | Webhook secret for `x-airtable-content-mac` verification |
+| `hooks` | `object` | Lifecycle hooks to run before or after API calls |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handling logic |
+| `permissions` | `object` | Permission configuration for AI agent access |
+
+### Using hooks
+
+```ts title="corsair.ts"
+airtable({
+  hooks: {
+    records: {
+      create: {
+        before: async (ctx, input) => {
+          console.log("Creating record in:", input.tableIdOrName);
+          return { ctx, input };
+        },
+      },
+    },
+  },
+})
+```
+
+## Credentials
+
+The Airtable plugin uses a **personal access token** for authentication.
+
+<Steps>
+  <Step title="Generate a personal access token">
+    Log in to [airtable.com](https://airtable.com), then go to **Account** → **Developer hub** → **Personal access tokens** and click **Create new token**.
+  </Step>
+  <Step title="Set the required scopes">
+    Add the scopes your application needs — at minimum `data.records:read` and `data.records:write`. Add `schema.bases:read` to inspect base schemas.
+  </Step>
+  <Step title="Store the token">
+    ```bash
+    pnpm corsair setup --airtable api_key=your-personal-access-token
+    ```
+  </Step>
+  <Step title="(Optional) Store a webhook secret">
+    If you plan to receive webhooks, store the signature key for request verification:
+    ```bash
+    pnpm corsair setup --airtable webhook_signature=your-webhook-secret
+    ```
+  </Step>
+</Steps>
+
+## API Reference
+
+### Bases
+
+**`bases.getMany`** — List all bases your token can access.
+
+```ts
+const bases = await corsair.airtable.api.bases.getMany({});
+```
+
+**`bases.getSchema`** — Get the tables, fields, and views for a base.
+
+```ts
+const schema = await corsair.airtable.api.bases.getSchema({
+  baseId: "appXXXXXXXXXXXXXX",
+});
+```
+
+### Records
+
+**`records.search`** — Search records in a table with optional Airtable formula filtering.
+
+```ts
+const records = await corsair.airtable.api.records.search({
+  baseId: "appXXXXXXXXXXXXXX",
+  tableIdOrName: "Tasks",
+  filterByFormula: "{Status} = 'In Progress'",
+  maxRecords: 50,
+});
+```
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `baseId` | `string` | Yes | Base ID (starts with `app`) |
+| `tableIdOrName` | `string` | Yes | Table ID or name |
+| `filterByFormula` | `string` | No | Airtable formula to filter records |
+| `maxRecords` | `number` | No | Maximum records to return |
+| `sort` | `object[]` | No | Sort configuration |
+| `view` | `string` | No | View name or ID |
+
+**`records.get`** — Fetch a single record by ID.
+
+```ts
+const record = await corsair.airtable.api.records.get({
+  baseId: "appXXXXXXXXXXXXXX",
+  tableIdOrName: "Tasks",
+  recordId: "recXXXXXXXXXXXXXX",
+});
+```
+
+**`records.create`** — Create a new record.
+
+```ts
+const record = await corsair.airtable.api.records.create({
+  baseId: "appXXXXXXXXXXXXXX",
+  tableIdOrName: "Tasks",
+  fields: {
+    Name: "Write documentation",
+    Status: "In Progress",
+    Priority: "High",
+  },
+});
+```
+
+**`records.update`** — Update fields on an existing record.
+
+```ts
+await corsair.airtable.api.records.update({
+  baseId: "appXXXXXXXXXXXXXX",
+  tableIdOrName: "Tasks",
+  recordId: "recXXXXXXXXXXXXXX",
+  fields: { Status: "Done" },
+});
+```
+
+**`records.createOrUpdate`** — Upsert a record by matching on specified fields.
+
+```ts
+await corsair.airtable.api.records.createOrUpdate({
+  baseId: "appXXXXXXXXXXXXXX",
+  tableIdOrName: "Contacts",
+  fields: {
+    Email: "user@example.com",
+    Name: "Jane Doe",
+  },
+  fieldsToMergeOn: ["Email"],
+});
+```
+
+**`records.delete`** — Delete a record.
+
+```ts
+await corsair.airtable.api.records.delete({
+  baseId: "appXXXXXXXXXXXXXX",
+  tableIdOrName: "Tasks",
+  recordId: "recXXXXXXXXXXXXXX",
+});
+```
+
+### Webhooks API
+
+**`webhooks.getPayloads`** — Poll for pending webhook payloads from a base.
+
+```ts
+const payloads = await corsair.airtable.api.webhooks.getPayloads({
+  baseId: "appXXXXXXXXXXXXXX",
+  webhookId: "your-webhook-id",
+  cursor: 1,
+});
+```
+
+## Database
+
+The Airtable plugin caches base and record metadata locally so you can query without making live API calls.
+
+**Synced entities:** `bases`, `records`
+
+### Bases schema
+
+```ts
+{
+  id: string;                 // Base ID (appXXX...)
+  name: string;
+  permission_level: string;   // owner | create | editor | commenter | read
+}
+```
+
+### Records schema
+
+```ts
+{
+  id: string;                 // Record ID (recXXX...)
+  base_id: string;
+  table_id: string;
+  table_name?: string;
+  created_time: string;       // ISO timestamp
+  fields: Record<string, unknown>;
+}
+```
+
+### Querying cached data
+
+```ts
+// Find records in a specific table
+const records = await corsair.airtable.db.records.search({
+  data: { table_name: "Tasks" },
+});
+
+// Find bases you own
+const ownedBases = await corsair.airtable.db.bases.search({
+  data: { permission_level: "owner" },
+});
+
+// Multi-tenant query
+const tenant = corsair.withTenant("org-123");
+const tenantRecords = await tenant.airtable.db.records.search({
+  data: { base_id: "appXXXXXXXXXXXXXX" },
+});
+```
+
+## Webhooks
+
+Airtable webhooks are identified by the `x-airtable-content-mac` header. Register your webhook endpoint:
+
+```ts title="app/api/webhook/route.ts"
+import { processWebhook } from "corsair";
+import { corsair } from "@/server/corsair";
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+### `events.event`
+
+Fires when records or tables change in Airtable. This is a general-purpose event covering all table and record changes.
+
+```ts title="corsair.ts"
+airtable({
+  webhookHooks: {
+    "events.event": async (event) => {
+      console.log("Source:", event.actionMetadata?.source);
+      console.log("Created records:", event.createdRecordsById);
+      console.log("Updated records:", event.changedRecordsById);
+      console.log("Deleted record IDs:", event.destroyedRecordIds);
+    },
+  },
+})
+```
+
+**Key fields:** `createdRecordsById`, `changedRecordsById`, `destroyedRecordIds`, `changedTablesById`, `actionMetadata`, `timestamp`, `baseTransactionNumber`
+
+<Note>
+Airtable's webhook system uses polling rather than real-time push delivery. Use `webhooks.getPayloads` on a schedule to retrieve pending events if you prefer polling over a persistent webhook endpoint.
+</Note>
+
+<CardGroup cols={2}>
+  <Card title="Authentication concepts" icon="key" href="/concepts/auth">
+    Learn how Corsair stores and manages credentials across plugins.
+  </Card>
+  <Card title="Webhook concepts" icon="webhook" href="/concepts/webhooks">
+    Understand how Corsair routes and verifies webhook events.
+  </Card>
+  <Card title="Database concepts" icon="database" href="/concepts/database">
+    Learn about synced entities and querying patterns.
+  </Card>
+  <Card title="Hooks concepts" icon="code" href="/concepts/hooks">
+    Add before/after logic to any API call with hooks.
+  </Card>
+</CardGroup>

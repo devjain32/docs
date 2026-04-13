@@ -1,0 +1,216 @@
+---
+title: "Calendly plugin: manage scheduled events and invitees"
+description: "Connect your AI agent to Calendly to list scheduled events, manage event types, retrieve invitees, and create single-use scheduling links."
+---
+
+The Calendly plugin gives your application access to Calendly's scheduling data through a personal access token. You can list upcoming events, retrieve event type configurations, look up invitees, and generate one-time scheduling links — with cached data available for offline queries.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/calendly
+```
+```bash pnpm
+pnpm install @corsair-dev/calendly
+```
+```bash yarn
+yarn add @corsair-dev/calendly
+```
+</CodeGroup>
+
+## Configuration
+
+Add the Calendly plugin to your `createCorsair()` call:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { calendly } from "@corsair-dev/calendly";
+
+export const corsair = createCorsair({
+  plugins: [
+    calendly({
+      key: process.env.CALENDLY_API_KEY,
+      webhookSecret: process.env.CALENDLY_WEBHOOK_SECRET,
+    }),
+  ],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Authentication method (defaults to `'api_key'`) |
+| `key` | `string` | Personal access token. Uses stored credentials if omitted. |
+| `webhookSecret` | `string` | Webhook signing key for request verification |
+| `hooks` | `object` | Lifecycle hooks to run before or after API calls |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handling logic |
+
+## Credentials
+
+The Calendly plugin authenticates with a personal access token.
+
+<Steps>
+  <Step title="Generate a personal access token">
+    Log in to [Calendly](https://calendly.com) and go to **Integrations** → **API & Webhooks**. Under **Personal Access Tokens**, click **Generate New Token**, give it a name (e.g., "Corsair Integration"), and copy the token. You will not be able to view it again.
+  </Step>
+  <Step title="Store the token">
+    ```bash
+    pnpm corsair setup --calendly api_key=your-personal-access-token
+    ```
+  </Step>
+  <Step title="(Optional) Set up a webhook">
+    In Calendly, go to **Integrations** → **API & Webhooks** → **Webhooks** and create a new subscription. Copy the signing key and store it:
+    ```bash
+    pnpm corsair setup --calendly webhook_signature=your-signing-key
+    ```
+  </Step>
+</Steps>
+
+## API Reference
+
+**`users.getCurrent`** — Get the authenticated user's profile.
+
+```ts
+const me = await corsair.calendly.api.users.getCurrent({});
+```
+
+**`scheduledEvents.list`** — List scheduled events for a user or organization.
+
+```ts
+const events = await corsair.calendly.api.scheduledEvents.list({
+  organization: "https://api.calendly.com/organizations/org-id",
+});
+```
+
+**`eventTypes.list`** — List event type configurations for a user.
+
+```ts
+const eventTypes = await corsair.calendly.api.eventTypes.list({
+  user: "https://api.calendly.com/users/user-id",
+});
+```
+
+**`invitees.list`** — Get all invitees for a specific scheduled event.
+
+```ts
+const invitees = await corsair.calendly.api.invitees.list({
+  uuid: "event-uuid",
+});
+```
+
+**`schedulingLinks.create`** — Create a single-use scheduling link.
+
+```ts
+const link = await corsair.calendly.api.schedulingLinks.create({
+  max_event_count: 1,
+  owner: "https://api.calendly.com/event_types/type-id",
+  owner_type: "EventType",
+});
+```
+
+## Database
+
+The Calendly plugin caches scheduling data locally so you can query without making live API calls.
+
+**Synced entities:** `scheduledEvents`, `eventTypes`, `invitees`
+
+### Scheduled events schema
+
+```ts
+{
+  id: string;
+  uri?: string;
+  name?: string;
+  status?: "active" | "canceled";
+  start_time?: string;
+  end_time?: string;
+  event_type?: string;
+  location?: {
+    type?: string;
+    location?: string;
+    join_url?: string;
+  };
+  organizer_email?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+```
+
+### Event types schema
+
+```ts
+{
+  id: string;
+  uri?: string;
+  name?: string;
+  active?: boolean;
+  slug?: string;
+  duration?: number;          // minutes
+  kind?: string;
+  color?: string;
+  description_plain?: string;
+}
+```
+
+### Invitees schema
+
+```ts
+{
+  id: string;
+  uri?: string;
+  email?: string;
+  name?: string;
+  status?: "active" | "canceled";
+  event?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+```
+
+### Querying cached data
+
+```ts
+// Get active scheduled events
+const active = await corsair.calendly.db.scheduledEvents.search({
+  data: { status: "active" },
+});
+
+// Get canceled events
+const canceled = await corsair.calendly.db.scheduledEvents.search({
+  data: { status: "canceled" },
+});
+
+// Get active event types
+const activeTypes = await corsair.calendly.db.eventTypes.search({
+  data: { active: true },
+});
+
+// Find invitees who have active bookings
+const confirmedInvitees = await corsair.calendly.db.invitees.search({
+  data: { status: "active" },
+});
+
+// Multi-tenant query
+const tenant = corsair.withTenant("user-123");
+const tenantEvents = await tenant.calendly.db.scheduledEvents.search({
+  data: {},
+});
+```
+
+<CardGroup cols={2}>
+  <Card title="Authentication concepts" icon="key" href="/concepts/auth">
+    Learn how Corsair stores and manages API tokens.
+  </Card>
+  <Card title="Database concepts" icon="database" href="/concepts/database">
+    Understand synced entities and local querying patterns.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Isolate credentials and data per user with withTenant().
+  </Card>
+  <Card title="Hooks concepts" icon="code" href="/concepts/hooks">
+    Add before/after logic to any API call with hooks.
+  </Card>
+</CardGroup>

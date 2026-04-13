@@ -1,0 +1,438 @@
+---
+title: "Corsair Quick Start: Install, Configure, and Prompt"
+description: "Install Corsair, generate an encryption key, migrate your database, wire up a plugin, and run your first AI agent prompt against a live integration."
+---
+
+Corsair is an integration layer SDK for AI agents. In this guide you'll go from zero to a working agent that can query GitHub — or any other supported integration — through a single, consistent API. Each step below builds on the last, so follow them in order.
+
+<Steps>
+
+<Step title="Install the Corsair package">
+
+Install the core SDK using your preferred package manager:
+
+<Tabs>
+  <Tab title="npm">
+    ```bash
+    npm install corsair
+    ```
+  </Tab>
+  <Tab title="pnpm">
+    ```bash
+    pnpm add corsair
+    ```
+  </Tab>
+  <Tab title="yarn">
+    ```bash
+    yarn add corsair
+    ```
+  </Tab>
+</Tabs>
+
+</Step>
+
+<Step title="Generate your encryption key">
+
+Corsair encrypts every stored credential with a Key Encryption Key (KEK). Generate one and add it to your `.env` file:
+
+```bash
+openssl rand -base64 32
+```
+
+```bash title=".env"
+CORSAIR_KEK=<paste the output here>
+```
+
+<Warning>
+Keep this key safe. If you lose it, you lose access to all stored credentials. Treat it like a root password — back it up in a secrets manager.
+</Warning>
+
+</Step>
+
+<Step title="Migrate the database">
+
+Corsair needs four tables in your database. Run this migration once before starting your app.
+
+<Tabs>
+  <Tab title="SQLite">
+    Install the driver:
+
+    <Tabs>
+      <Tab title="npm">
+        ```bash
+        npm install better-sqlite3
+        npm install --save-dev @types/better-sqlite3
+        ```
+      </Tab>
+      <Tab title="pnpm">
+        ```bash
+        pnpm add better-sqlite3
+        pnpm add -D @types/better-sqlite3
+        ```
+      </Tab>
+      <Tab title="yarn">
+        ```bash
+        yarn add better-sqlite3
+        yarn add --dev @types/better-sqlite3
+        ```
+      </Tab>
+    </Tabs>
+
+    Save the migration file, then run it:
+
+    <Accordion title="View SQLite migration SQL">
+      ```sql title="migration.sql"
+      CREATE TABLE IF NOT EXISTS corsair_integrations (
+          id TEXT PRIMARY KEY,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          config TEXT NOT NULL DEFAULT '{}',
+          dek TEXT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS corsair_accounts (
+          id TEXT PRIMARY KEY,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          tenant_id TEXT NOT NULL,
+          integration_id TEXT NOT NULL,
+          config TEXT NOT NULL DEFAULT '{}',
+          dek TEXT NULL,
+          FOREIGN KEY (integration_id) REFERENCES corsair_integrations(id)
+      );
+
+      CREATE TABLE IF NOT EXISTS corsair_entities (
+          id TEXT PRIMARY KEY,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          account_id TEXT NOT NULL,
+          entity_id TEXT NOT NULL,
+          entity_type TEXT NOT NULL,
+          version TEXT NOT NULL,
+          data TEXT NOT NULL DEFAULT '{}',
+          FOREIGN KEY (account_id) REFERENCES corsair_accounts(id)
+      );
+
+      CREATE TABLE IF NOT EXISTS corsair_events (
+          id TEXT PRIMARY KEY,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          account_id TEXT NOT NULL,
+          event_type TEXT NOT NULL,
+          payload TEXT NOT NULL DEFAULT '{}',
+          status TEXT,
+          FOREIGN KEY (account_id) REFERENCES corsair_accounts(id)
+      );
+      ```
+    </Accordion>
+
+    ```bash
+    sqlite3 corsair.db < migration.sql
+    ```
+  </Tab>
+  <Tab title="PostgreSQL">
+    Install the driver:
+
+    <Tabs>
+      <Tab title="npm">
+        ```bash
+        npm install pg
+        npm install --save-dev @types/pg
+        ```
+      </Tab>
+      <Tab title="pnpm">
+        ```bash
+        pnpm add pg
+        pnpm add -D @types/pg
+        ```
+      </Tab>
+      <Tab title="yarn">
+        ```bash
+        yarn add pg
+        yarn add --dev @types/pg
+        ```
+      </Tab>
+    </Tabs>
+
+    Save the migration file, then run it:
+
+    <Accordion title="View PostgreSQL migration SQL">
+      ```sql title="migration.sql"
+      CREATE TABLE IF NOT EXISTS corsair_integrations (
+          id TEXT PRIMARY KEY,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          name TEXT NOT NULL,
+          config JSONB NOT NULL DEFAULT '{}',
+          dek TEXT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS corsair_accounts (
+          id TEXT PRIMARY KEY,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          tenant_id TEXT NOT NULL,
+          integration_id TEXT NOT NULL REFERENCES corsair_integrations(id),
+          config JSONB NOT NULL DEFAULT '{}',
+          dek TEXT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS corsair_entities (
+          id TEXT PRIMARY KEY,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          account_id TEXT NOT NULL REFERENCES corsair_accounts(id),
+          entity_id TEXT NOT NULL,
+          entity_type TEXT NOT NULL,
+          version TEXT NOT NULL,
+          data JSONB NOT NULL DEFAULT '{}'
+      );
+
+      CREATE TABLE IF NOT EXISTS corsair_events (
+          id TEXT PRIMARY KEY,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          account_id TEXT NOT NULL REFERENCES corsair_accounts(id),
+          event_type TEXT NOT NULL,
+          payload JSONB NOT NULL DEFAULT '{}',
+          status TEXT
+      );
+      ```
+    </Accordion>
+
+    ```bash
+    psql $DATABASE_URL -f migration.sql
+    ```
+  </Tab>
+</Tabs>
+
+</Step>
+
+<Step title="Install a plugin and create corsair.ts">
+
+Install the GitHub plugin (you can add more plugins later — same pattern every time):
+
+<Tabs>
+  <Tab title="npm">
+    ```bash
+    npm install @corsair-dev/github
+    ```
+  </Tab>
+  <Tab title="pnpm">
+    ```bash
+    pnpm add @corsair-dev/github
+    ```
+  </Tab>
+  <Tab title="yarn">
+    ```bash
+    yarn add @corsair-dev/github
+    ```
+  </Tab>
+</Tabs>
+
+Create `src/server/corsair.ts` — this file wires everything together and is the one export your application imports everywhere:
+
+<Tabs>
+  <Tab title="SQLite">
+    ```ts title="src/server/corsair.ts"
+    import 'dotenv/config';
+    import Database from 'better-sqlite3';
+    import { createCorsair } from 'corsair';
+    import { github } from '@corsair-dev/github';
+
+    const db = new Database('corsair.db');
+
+    export const corsair = createCorsair({
+        plugins: [github()],
+        database: db,
+        kek: process.env.CORSAIR_KEK!,
+    });
+    ```
+  </Tab>
+  <Tab title="PostgreSQL">
+    ```ts title="src/server/corsair.ts"
+    import 'dotenv/config';
+    import { Pool } from 'pg';
+    import { createCorsair } from 'corsair';
+    import { github } from '@corsair-dev/github';
+
+    const db = new Pool({ connectionString: process.env.DATABASE_URL });
+
+    export const corsair = createCorsair({
+        plugins: [github()],
+        database: db,
+        kek: process.env.CORSAIR_KEK!,
+    });
+    ```
+  </Tab>
+</Tabs>
+
+To add more integrations later, append them to the `plugins` array — `slack()`, `linear()`, `gmail()` — the rest of the config stays the same.
+
+<Accordion title="CORSAIR_KEK not loading at runtime?">
+  If `process.env.CORSAIR_KEK` is `undefined`, your `.env` file isn't being picked up. Install `dotenv` and import it at the top of `corsair.ts`:
+
+  ```ts title="src/server/corsair.ts"
+  import 'dotenv/config'; // must be the first line
+  import Database from 'better-sqlite3';
+  // ...
+  ```
+</Accordion>
+
+</Step>
+
+<Step title="Connect via MCP and run your first prompt">
+
+`@corsair-dev/mcp` provides adapters for every major agent framework. Install the adapter alongside your framework of choice:
+
+<Tabs>
+  <Tab title="Anthropic SDK">
+    ```bash
+    npm install @corsair-dev/mcp @anthropic-ai/sdk
+    ```
+
+    ```ts title="agent.ts"
+    import Anthropic from '@anthropic-ai/sdk';
+    import { AnthropicProvider } from '@corsair-dev/mcp';
+    import { corsair } from './src/server/corsair';
+
+    async function main() {
+        const provider = new AnthropicProvider();
+        const tools = provider.build({ corsair });
+        const client = new Anthropic();
+
+        const message = await client.beta.messages.toolRunner({
+            model: 'claude-sonnet-4-6',
+            max_tokens: 4096,
+            tools,
+            messages: [{
+                role: 'user',
+                content: 'Use Corsair to list my GitHub repos with the most open issues.',
+            }],
+        });
+
+        for (const block of message.content) {
+            if (block.type === 'text') console.log(block.text);
+        }
+    }
+
+    main().catch(console.error);
+    ```
+  </Tab>
+  <Tab title="Claude Agent SDK">
+    ```bash
+    npm install @corsair-dev/mcp @anthropic-ai/claude-agent-sdk
+    ```
+
+    ```ts title="agent.ts"
+    import { createSdkMcpServer, query } from '@anthropic-ai/claude-agent-sdk';
+    import { ClaudeProvider } from '@corsair-dev/mcp';
+    import { corsair } from './src/server/corsair';
+
+    async function main() {
+        const provider = new ClaudeProvider();
+        const tools = await provider.build({ corsair });
+        const server = createSdkMcpServer({ name: 'corsair', tools });
+
+        const stream = query({
+            prompt: 'Use Corsair to list my GitHub repos with the most open issues.',
+            options: {
+                model: 'claude-opus-4-6',
+                mcpServers: { corsair: server },
+                allowedTools: [
+                    'mcp__corsair__corsair_setup',
+                    'mcp__corsair__list_operations',
+                    'mcp__corsair__get_schema',
+                    'mcp__corsair__run_script',
+                ],
+            },
+        });
+
+        for await (const event of stream) {
+            if ('result' in event) process.stdout.write(event.result);
+        }
+    }
+
+    main().catch(console.error);
+    ```
+  </Tab>
+  <Tab title="OpenAI Agents">
+    ```bash
+    npm install @corsair-dev/mcp @openai/agents
+    ```
+
+    ```ts title="agent.ts"
+    import { OpenAIAgentsProvider } from '@corsair-dev/mcp';
+    import { Agent, run, tool } from '@openai/agents';
+    import { corsair } from './src/server/corsair';
+
+    async function main() {
+        const provider = new OpenAIAgentsProvider();
+        const tools = provider.build({ corsair, tool });
+
+        const agent = new Agent({
+            name: 'corsair-agent',
+            model: 'gpt-4.1',
+            instructions:
+                'You have access to Corsair tools. Use list_operations to discover ' +
+                'available APIs, get_schema to understand arguments, and run_script ' +
+                'to execute them.',
+            tools,
+        });
+
+        const result = await run(
+            agent,
+            'Use Corsair. List my GitHub repos with the most open issues.'
+        );
+        console.log(result.finalOutput);
+    }
+
+    main().catch(console.error);
+    ```
+  </Tab>
+</Tabs>
+
+Your agent gets four tools automatically, regardless of which framework you use:
+
+| Tool | What it does |
+|---|---|
+| `corsair_setup` | Check auth status and get credential instructions |
+| `list_operations` | Discover every available API endpoint |
+| `get_schema` | Inspect the parameters for a specific endpoint |
+| `run_script` | Execute a JS snippet with `corsair` in scope |
+
+Start with this prompt to verify everything is wired up:
+
+```
+Setup corsair.
+```
+
+The agent calls `corsair_setup`, checks your database, and tells you exactly which credentials are missing. Once they're in place, run a real task:
+
+```
+List my GitHub repos with the most open issues.
+```
+
+</Step>
+
+</Steps>
+
+---
+
+## What's next
+
+<CardGroup cols={2}>
+  <Card title="Webhooks" icon="webhook" href="/concepts/webhooks">
+    Route all incoming events through a single endpoint with automatic signature verification.
+  </Card>
+  <Card title="Multi-Tenancy" icon="users" href="/concepts/multi-tenancy">
+    Flip one flag so every user of your app gets their own credentials and scoped data.
+  </Card>
+  <Card title="Authentication" icon="lock" href="/concepts/auth">
+    Understand how Corsair handles API keys, OAuth 2.0, and envelope encryption.
+  </Card>
+  <Card title="Integrations" icon="plug" href="/concepts/integrations">
+    Add Slack, Linear, Gmail, and more — same syntax, same patterns for every plugin.
+  </Card>
+</CardGroup>

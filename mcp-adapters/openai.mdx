@@ -1,0 +1,139 @@
+---
+title: "Use Corsair with the OpenAI API over HTTP"
+description: "Expose Corsair as an HTTP MCP server with Express, then connect from the OpenAI API using getOpenAIMcpConfig and client.responses.create."
+---
+
+OpenAI's MCP support in the Responses API connects over HTTP — the same transport used by the Vercel AI adapter. You run a small Express server that exposes Corsair as an MCP endpoint, then configure the OpenAI client to connect to it using `getOpenAIMcpConfig`. The server setup is identical whether you are using OpenAI or Vercel AI, so you can serve both clients from the same Express process.
+
+## Install
+
+<Tabs>
+  <Tab title="Server">
+    ```bash
+    npm install express @corsair-dev/mcp
+    ```
+  </Tab>
+  <Tab title="Client">
+    ```bash
+    npm install openai @corsair-dev/mcp
+    ```
+  </Tab>
+</Tabs>
+
+## Setup
+
+### Server
+
+Create an Express app and mount Corsair's MCP router at `/mcp`. `createMcpRouter` accepts a factory function that produces a new server instance per request.
+
+```ts title="server.ts"
+import express from 'express';
+import { createBaseMcpServer, createMcpRouter } from '@corsair-dev/mcp';
+import { corsair } from './corsair';
+
+const app = express();
+app.use(express.json());
+app.use('/mcp', createMcpRouter(() => createBaseMcpServer({ corsair })));
+app.listen(3000);
+```
+
+### Client
+
+Use `getOpenAIMcpConfig` to generate the MCP tool configuration for the OpenAI client. Pass the returned config object (spread into a `type: 'mcp'` tool entry) inside `tools` when calling `client.responses.create`.
+
+```ts title="agent.ts"
+import OpenAI from 'openai';
+import { getOpenAIMcpConfig } from '@corsair-dev/mcp';
+
+const client = new OpenAI();
+
+const response = await client.responses.create({
+    model: 'gpt-4.1',
+    tools: [{
+        type: 'mcp',
+        ...getOpenAIMcpConfig('http://localhost:3000/mcp'),
+    }],
+    input: 'List my GitHub repos with the most open issues.',
+});
+
+console.log(response.output_text);
+```
+
+## Full example
+
+<CodeGroup>
+
+```ts title="server.ts"
+import express from 'express';
+import { createBaseMcpServer, createMcpRouter } from '@corsair-dev/mcp';
+import { corsair } from './corsair';
+
+const app = express();
+app.use(express.json());
+app.use('/mcp', createMcpRouter(() => createBaseMcpServer({ corsair })));
+app.listen(3000);
+```
+
+```ts title="agent.ts"
+import OpenAI from 'openai';
+import { getOpenAIMcpConfig } from '@corsair-dev/mcp';
+
+const client = new OpenAI();
+
+const response = await client.responses.create({
+    model: 'gpt-4.1',
+    tools: [{
+        type: 'mcp',
+        ...getOpenAIMcpConfig('http://localhost:3000/mcp'),
+    }],
+    input: 'List my GitHub repos with the most open issues.',
+});
+
+console.log(response.output_text);
+```
+
+</CodeGroup>
+
+## `getOpenAIMcpConfig` reference
+
+`getOpenAIMcpConfig(baseUrl, headers?)` returns an `OpenAIMcpConfig` object:
+
+```ts
+type OpenAIMcpConfig = {
+    serverLabel: 'corsair';
+    serverUrl: string;
+    headers?: Record<string, string>;
+};
+```
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `baseUrl` | `string` | Yes | Full URL of the MCP server endpoint (e.g., `http://localhost:3000/mcp`) |
+| `headers` | `Record<string, string>` | No | Additional HTTP headers — useful for passing auth tokens to the MCP server |
+
+The `serverLabel` is always `'corsair'` — this is the name OpenAI uses to reference this MCP server in tool call metadata.
+
+## Passing custom headers
+
+If your MCP server requires authentication (for example, a bearer token to scope requests to a specific tenant), pass headers as the second argument:
+
+```ts title="agent.ts"
+const response = await client.responses.create({
+    model: 'gpt-4.1',
+    tools: [{
+        type: 'mcp',
+        ...getOpenAIMcpConfig('https://your-server.com/mcp', {
+            Authorization: 'Bearer your-token',
+        }),
+    }],
+    input: 'List my GitHub repos with the most open issues.',
+});
+```
+
+<Tip>
+  The Express MCP server is stateless. You can run the same server process for both OpenAI and Vercel AI clients simultaneously — they both speak the same HTTP MCP protocol.
+</Tip>
+
+<Warning>
+  The OpenAI Responses API (`client.responses.create`) is distinct from the Chat Completions API (`client.chat.completions.create`). MCP tool support is only available in the Responses API.
+</Warning>

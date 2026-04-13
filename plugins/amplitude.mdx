@@ -1,0 +1,352 @@
+---
+title: "Amplitude plugin: analytics events, users, and cohorts"
+description: "Connect Amplitude to Corsair. Upload events, manage user profiles, build cohorts, and react to monitor alerts and experiment exposures via webhooks."
+---
+
+The Amplitude plugin gives your Corsair agent full access to Amplitude's analytics platform. You can upload single or batch events, identify users, query user activity, build cohorts from user lists, retrieve chart and dashboard data, annotate timelines, export raw event data, and receive webhooks for monitor alerts, cohort computations, and experiment exposures.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/amplitude
+```
+```bash pnpm
+pnpm install @corsair-dev/amplitude
+```
+```bash yarn
+yarn add @corsair-dev/amplitude
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { amplitude } from "@corsair-dev/amplitude";
+
+export const corsair = createCorsair({
+  plugins: [amplitude()],
+});
+```
+
+You can also supply credentials inline:
+
+```ts title="corsair.ts"
+amplitude({
+  key: process.env.AMPLITUDE_API_KEY,
+  webhookSecret: process.env.AMPLITUDE_WEBHOOK_SECRET,
+})
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Authentication method. Defaults to `'api_key'` |
+| `key` | `string` | API key. If omitted, the key is read from the database |
+| `webhookSecret` | `string` | Signing secret for verifying incoming webhook payloads |
+| `hooks` | `object` | Per-endpoint hooks for custom logic |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handler overrides |
+| `permissions` | `object` | Permission configuration for AI agent access |
+
+## Credentials
+
+<Steps>
+  <Step title="Get your Amplitude API key">
+    Log in to Amplitude, go to your project's **Settings**, and copy the **API Key** from the **General** section.
+  </Step>
+  <Step title="Store the credential">
+    ```bash
+    pnpm corsair setup --amplitude api_key=your-api-key
+    ```
+  </Step>
+</Steps>
+
+**Webhook secret (optional)**
+
+Amplitude can send webhook events for monitors, cohorts, and experiments. Store the signing secret if you use them:
+
+```bash
+pnpm corsair setup --amplitude webhook_signature=your-webhook-secret
+```
+
+## API reference
+
+### Events
+
+**Upload a single event**
+
+```ts
+await corsair.amplitude.api.events.upload({
+  events: [{
+    event_type: "plan_upgraded",
+    user_id: "user-123",
+    event_properties: { plan: "pro", price: 99 },
+    time: Date.now(),
+  }],
+});
+```
+
+**Batch upload events**
+
+```ts
+await corsair.amplitude.api.events.uploadBatch({
+  events: [
+    { event_type: "page_view", user_id: "user-123" },
+    { event_type: "button_click", user_id: "user-123", event_properties: { button: "upgrade" } },
+  ],
+});
+```
+
+**Identify a user**
+
+```ts
+await corsair.amplitude.api.events.identifyUser({
+  user_id: "user-123",
+  user_properties: {
+    plan: "pro",
+    country: "US",
+    signed_up_at: "2024-01-15",
+  },
+});
+```
+
+**List all event types**
+
+```ts
+const eventTypes = await corsair.amplitude.api.events.getList({});
+```
+
+### Users
+
+**Search for a user**
+
+```ts
+const user = await corsair.amplitude.api.users.search({
+  user_id: "user-123",
+});
+```
+
+**Get a user profile**
+
+```ts
+const profile = await corsair.amplitude.api.users.getProfile({
+  user_id: "user-123",
+});
+```
+
+**Get recent user activity**
+
+```ts
+const activity = await corsair.amplitude.api.users.getActivity({
+  user_id: "user-123",
+  limit: 50,
+});
+```
+
+### Cohorts
+
+**List cohorts**
+
+```ts
+const cohorts = await corsair.amplitude.api.cohorts.list({});
+```
+
+**Create a cohort**
+
+```ts
+const cohort = await corsair.amplitude.api.cohorts.create({
+  name: "Power Users",
+  app_id: 12345,
+  id_type: "BY_USER_ID",
+  ids: ["user-1", "user-2", "user-3"],
+});
+```
+
+**Get cohort members**
+
+```ts
+const members = await corsair.amplitude.api.cohorts.getMembers({
+  cohort_id: "cohort-id",
+});
+```
+
+### Charts and dashboards
+
+**Get chart data**
+
+```ts
+const chart = await corsair.amplitude.api.charts.get({
+  chart_id: "chart-id",
+});
+```
+
+**List dashboards**
+
+```ts
+const dashboards = await corsair.amplitude.api.dashboards.list({});
+```
+
+**Get a dashboard**
+
+```ts
+const dashboard = await corsair.amplitude.api.dashboards.get({
+  dashboard_id: "dashboard-id",
+});
+```
+
+### Annotations
+
+**Create an annotation**
+
+```ts
+await corsair.amplitude.api.annotations.create({
+  date: "2024-06-01",
+  label: "v3.0 launch",
+  description: "Released major UI redesign",
+});
+```
+
+### Exports
+
+**Export raw event data**
+
+```ts
+const exportData = await corsair.amplitude.api.exports.getData({
+  start: "20240601T00",
+  end: "20240602T00",
+});
+```
+
+## Database
+
+The plugin caches analytics metadata locally for fast queries.
+
+**Synced entities:** `events` (event type definitions), `users`, `cohorts`
+
+**Query event types**
+
+```ts
+const purchases = await corsair.amplitude.db.events.search({
+  data: { event_type: "plan_upgraded" },
+});
+```
+
+**Query users**
+
+```ts
+const usUsers = await corsair.amplitude.db.users.search({
+  data: { country: "US" },
+});
+```
+
+**Users schema**
+
+```ts
+{
+  user_id: string;
+  device_id?: string;
+  country?: string;
+  city?: string;
+  region?: string;
+  language?: string;
+  platform?: string;
+  os?: string;
+  version_name?: string;
+  user_properties?: Record<string, unknown>;
+  last_seen?: string;
+}
+```
+
+**Query cohorts**
+
+```ts
+const tenant = corsair.withTenant("org-123");
+const dynamicCohorts = await tenant.amplitude.db.cohorts.search({
+  data: { type: "dynamic" },
+});
+```
+
+**Cohorts schema**
+
+```ts
+{
+  id: string;
+  name: string;
+  description?: string;
+  size: number;
+  type: string;           // "static" | "dynamic"
+  created_at: string;
+  last_computed?: string;
+  hidden?: boolean;
+}
+```
+
+## Webhooks
+
+The plugin processes Amplitude webhook events automatically. Webhooks are identified by the `x-amplitude-signature` header.
+
+```ts title="app/api/webhook/route.ts"
+import { processWebhook } from "corsair";
+import { corsair } from "@/server/corsair";
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+### Available events
+
+| Event | Description |
+|-------|-------------|
+| `events.track` | An event was tracked. Key fields: `event_type`, `user_id`, `event_properties` |
+| `events.identify` | A user identify call was received. Key fields: `user_id`, `user_properties` |
+| `annotations.created` | A chart annotation was created. Key fields: `id`, `label`, `date` |
+| `annotations.updated` | A chart annotation was updated |
+| `monitors.alert` | A monitor threshold was triggered. Key fields: `monitor_id`, `monitor_name`, `value`, `threshold` |
+| `cohorts.computed` | A cohort finished computing. Key fields: `cohort_id`, `cohort_name`, `size` |
+| `experiments.exposure` | An experiment exposure was tracked. Key fields: `flag_key`, `variant`, `user_id` |
+
+```ts title="corsair.ts"
+amplitude({
+  webhookHooks: {
+    monitors: {
+      alert: {
+        after: async (ctx, result) => {
+          console.log("Monitor triggered:", result.data.monitor_name);
+          console.log("Value:", result.data.value, "/ Threshold:", result.data.threshold);
+        },
+      },
+    },
+    cohorts: {
+      computed: {
+        after: async (ctx, result) => {
+          console.log(`Cohort ${result.data.cohort_name} updated, size: ${result.data.size}`);
+        },
+      },
+    },
+  },
+})
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="PostHog plugin" icon="chart-bar" href="/plugins/posthog">
+    Track product analytics events in PostHog.
+  </Card>
+  <Card title="Sentry plugin" icon="bug" href="/plugins/sentry">
+    Correlate error tracking with analytics data.
+  </Card>
+  <Card title="Database" icon="database" href="/concepts/database">
+    Learn about Corsair's local database and querying patterns.
+  </Card>
+  <Card title="Webhooks" icon="webhook" href="/concepts/webhooks">
+    Understand how Corsair routes and verifies incoming webhooks.
+  </Card>
+</CardGroup>

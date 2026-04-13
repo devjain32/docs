@@ -1,0 +1,293 @@
+---
+title: "Complete Corsair Installation and Agent Setup Guide"
+description: "Step-by-step setup guide: install packages, set environment variables, migrate your database, create a Corsair instance, and connect an AI agent via MCP."
+---
+
+This guide walks you through setting up Corsair from scratch. By the end you'll have a running Corsair instance connected to an AI agent framework, ready to call integrations in plain English. If you want a condensed version, see the [Quick Start](/quick-start).
+
+## Install
+
+Install the core SDK and an MCP adapter. `better-sqlite3` is the recommended database driver to start with — you can switch to PostgreSQL when you're ready.
+
+<Tabs>
+  <Tab title="npm">
+    ```bash
+    npm install corsair @corsair-dev/mcp better-sqlite3
+    ```
+  </Tab>
+  <Tab title="pnpm">
+    ```bash
+    pnpm add corsair @corsair-dev/mcp better-sqlite3
+    ```
+  </Tab>
+  <Tab title="yarn">
+    ```bash
+    yarn add corsair @corsair-dev/mcp better-sqlite3
+    ```
+  </Tab>
+</Tabs>
+
+- **`corsair`** — the core SDK and plugin system
+- **`@corsair-dev/mcp`** — MCP adapters for Anthropic, OpenAI, Vercel AI, Mastra, and more
+- **`better-sqlite3`** — embedded database driver; swap for `pg` when you move to PostgreSQL
+
+## Environment Variables
+
+Corsair uses a Key Encryption Key (KEK) to protect all credentials stored in your database. Generate one and add it to your `.env` file:
+
+```bash
+openssl rand -base64 32
+```
+
+```bash title=".env"
+CORSAIR_KEK=<paste the generated key here>
+```
+
+<Warning>
+Never commit `CORSAIR_KEK` to source control. Store it in a secrets manager in production. Losing this key means losing access to all stored credentials.
+</Warning>
+
+If you're using PostgreSQL, add your connection string too:
+
+```bash title=".env"
+CORSAIR_KEK=your-key-encryption-key
+DATABASE_URL=postgresql://user:password@localhost:5432/mydb
+```
+
+## Migrate the Database
+
+Corsair requires four tables. Run this migration once before you start your application for the first time.
+
+<Tabs>
+  <Tab title="SQLite">
+    ```sql title="migration.sql"
+    CREATE TABLE IF NOT EXISTS corsair_integrations (
+        id TEXT PRIMARY KEY,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        config TEXT NOT NULL,
+        dek TEXT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS corsair_accounts (
+        id TEXT PRIMARY KEY,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        tenant_id TEXT NOT NULL,
+        integration_id TEXT NOT NULL,
+        config TEXT NOT NULL,
+        dek TEXT NULL,
+        FOREIGN KEY (integration_id) REFERENCES corsair_integrations(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS corsair_entities (
+        id TEXT PRIMARY KEY,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        account_id TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        entity_type TEXT NOT NULL,
+        version TEXT NOT NULL,
+        data TEXT NOT NULL,
+        FOREIGN KEY (account_id) REFERENCES corsair_accounts(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS corsair_events (
+        id TEXT PRIMARY KEY,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        account_id TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        status TEXT,
+        FOREIGN KEY (account_id) REFERENCES corsair_accounts(id)
+    );
+    ```
+
+    ```bash
+    sqlite3 corsair.db < migration.sql
+    ```
+  </Tab>
+  <Tab title="PostgreSQL">
+    ```sql title="migration.sql"
+    CREATE TABLE IF NOT EXISTS corsair_integrations (
+        id TEXT PRIMARY KEY,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        name TEXT NOT NULL,
+        config JSONB NOT NULL DEFAULT '{}',
+        dek TEXT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS corsair_accounts (
+        id TEXT PRIMARY KEY,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        tenant_id TEXT NOT NULL,
+        integration_id TEXT NOT NULL REFERENCES corsair_integrations(id),
+        config JSONB NOT NULL DEFAULT '{}',
+        dek TEXT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS corsair_entities (
+        id TEXT PRIMARY KEY,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        account_id TEXT NOT NULL REFERENCES corsair_accounts(id),
+        entity_id TEXT NOT NULL,
+        entity_type TEXT NOT NULL,
+        version TEXT NOT NULL,
+        data JSONB NOT NULL DEFAULT '{}'
+    );
+
+    CREATE TABLE IF NOT EXISTS corsair_events (
+        id TEXT PRIMARY KEY,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        account_id TEXT NOT NULL REFERENCES corsair_accounts(id),
+        event_type TEXT NOT NULL,
+        payload JSONB NOT NULL DEFAULT '{}',
+        status TEXT
+    );
+    ```
+
+    ```bash
+    psql $DATABASE_URL -f migration.sql
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+You only run this migration once. Adding more plugins later does not add more tables — Corsair always uses these same four tables regardless of how many integrations you enable.
+</Note>
+
+## Create the Corsair Instance
+
+Create a `corsair.ts` file that configures your plugins and exports the instance. Every other file in your app imports from here.
+
+<Tabs>
+  <Tab title="SQLite">
+    ```ts title="src/server/corsair.ts"
+    import 'dotenv/config';
+    import Database from 'better-sqlite3';
+    import { createCorsair } from 'corsair';
+    import { slack } from '@corsair-dev/slack';
+    import { linear } from '@corsair-dev/linear';
+    import { gmail } from '@corsair-dev/gmail';
+
+    const db = new Database('corsair.db');
+
+    export const corsair = createCorsair({
+        plugins: [
+            slack(),
+            linear(),
+            gmail(),
+        ],
+        database: db,
+        kek: process.env.CORSAIR_KEK!,
+        multiTenancy: false,
+    });
+    ```
+  </Tab>
+  <Tab title="PostgreSQL">
+    ```ts title="src/server/corsair.ts"
+    import 'dotenv/config';
+    import { Pool } from 'pg';
+    import { createCorsair } from 'corsair';
+    import { slack } from '@corsair-dev/slack';
+    import { linear } from '@corsair-dev/linear';
+    import { gmail } from '@corsair-dev/gmail';
+
+    const db = new Pool({ connectionString: process.env.DATABASE_URL });
+
+    export const corsair = createCorsair({
+        plugins: [
+            slack(),
+            linear(),
+            gmail(),
+        ],
+        database: db,
+        kek: process.env.CORSAIR_KEK!,
+        multiTenancy: false,
+    });
+    ```
+  </Tab>
+</Tabs>
+
+Pass each integration you want to use as a plugin. Each plugin corresponds to one integration. You can add or remove plugins at any time without changing your schema.
+
+## Connect MCP
+
+`@corsair-dev/mcp` provides adapters for every major agent framework. Here's an example using the Anthropic SDK:
+
+```bash
+npm install @anthropic-ai/sdk
+```
+
+```ts title="agent.ts"
+import Anthropic from '@anthropic-ai/sdk';
+import { AnthropicProvider } from '@corsair-dev/mcp';
+import { corsair } from './src/server/corsair';
+
+const provider = new AnthropicProvider();
+const tools = provider.build({ corsair });
+const client = new Anthropic();
+
+const message = await client.beta.messages.toolRunner({
+    model: 'claude-sonnet-4-6',
+    max_tokens: 4096,
+    tools,
+    messages: [{ role: 'user', content: 'Setup corsair.' }],
+});
+
+for (const block of message.content) {
+    if (block.type === 'text') console.log(block.text);
+}
+```
+
+Once connected, the agent has four tools it can call:
+
+| Tool | What it does |
+|---|---|
+| `corsair_setup` | Check auth status and get credential instructions |
+| `list_operations` | Discover every available API endpoint |
+| `get_schema` | Inspect the parameters for a specific endpoint |
+| `run_script` | Execute a JavaScript snippet with `corsair` in scope |
+
+<Note>
+For Claude Agent SDK, OpenAI Agents, Vercel AI SDK, Mastra, and other frameworks, see the [MCP Adapters](/mcp-adapters) documentation.
+</Note>
+
+## Run Your First Prompt
+
+Start by asking the agent to set up Corsair:
+
+```
+Setup corsair.
+```
+
+The agent calls `corsair_setup`, which checks that your database tables exist, creates any required rows, and reports exactly which credentials are missing and how to store them. Once credentials are in place, run the prompt again — it will confirm everything is ready.
+
+Then try a real task:
+
+```
+List all Slack channels and send a message to #general.
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Authentication" icon="lock" href="/concepts/auth">
+    Learn how Corsair handles API keys, OAuth 2.0 tokens, and envelope encryption.
+  </Card>
+  <Card title="Database" icon="database" href="/concepts/database">
+    Understand the four tables and how data flows through Corsair.
+  </Card>
+  <Card title="Integrations" icon="plug" href="/concepts/integrations">
+    Browse available plugins and learn the consistent API syntax.
+  </Card>
+  <Card title="Multi-Tenancy" icon="users" href="/concepts/multi-tenancy">
+    Scope every operation per user with a single configuration flag.
+  </Card>
+</CardGroup>

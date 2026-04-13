@@ -1,0 +1,207 @@
+---
+title: "OneDrive plugin: manage files, folders, and SharePoint"
+description: "Connect your AI agent to Microsoft OneDrive to list, upload, share, and search files — plus access SharePoint sites via the Microsoft Graph API."
+---
+
+The OneDrive plugin integrates Microsoft OneDrive and SharePoint into your application through the Microsoft Graph API. You can list and upload files, create folders, generate sharing links, and access SharePoint sites — all secured with per-tenant Microsoft OAuth credentials.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/onedrive
+```
+```bash pnpm
+pnpm install @corsair-dev/onedrive
+```
+```bash yarn
+yarn add @corsair-dev/onedrive
+```
+</CodeGroup>
+
+## Configuration
+
+Add the OneDrive plugin to your `createCorsair()` call:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { onedrive } from "@corsair-dev/onedrive";
+
+export const corsair = createCorsair({
+  plugins: [onedrive()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'oauth_2'` | Authentication method (defaults to `'oauth_2'`) |
+| `key` | `string` | OAuth token. Uses stored credentials if omitted. |
+| `webhookSecret` | `string` | Webhook verification secret (optional) |
+| `hooks` | `object` | Lifecycle hooks to run before or after API calls |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handling logic |
+
+## Credentials
+
+The OneDrive plugin uses Microsoft OAuth 2.0 via the Azure Active Directory identity platform.
+
+<Steps>
+  <Step title="Register an app in Azure">
+    Go to the [Azure portal](https://portal.azure.com) and navigate to **Azure Active Directory** → **App registrations** → **New registration**. Select **Accounts in any organizational directory and personal Microsoft accounts**, add a redirect URI (e.g., `http://localhost:3456/callback`) under **Web**, and click **Register**.
+  </Step>
+  <Step title="Configure API permissions">
+    Go to **API permissions** → **Add a permission** → **Microsoft Graph** and add the permissions your app needs:
+    - `Files.ReadWrite` — Read and write files
+    - `Files.ReadWrite.All` — Full file access
+    - `Sites.ReadWrite.All` — Access SharePoint sites
+  </Step>
+  <Step title="Create a client secret">
+    Go to **Certificates & secrets** → **New client secret**. Copy the **Value** immediately — you cannot retrieve it after leaving the page.
+  </Step>
+  <Step title="Store your credentials">
+    ```bash
+    pnpm corsair setup --onedrive client_id=your-application-id client_secret=your-client-secret
+    ```
+  </Step>
+  <Step title="Authorize">
+    ```bash
+    pnpm corsair auth --plugin=onedrive
+    ```
+    A browser window opens to complete the Microsoft OAuth flow. Tokens are saved automatically.
+  </Step>
+</Steps>
+
+## API Reference
+
+**`files.list`** — List all files in the user's OneDrive.
+
+```ts
+const files = await corsair.onedrive.api.files.list({});
+```
+
+**`files.findFile`** — Find a file by name.
+
+```ts
+const file = await corsair.onedrive.api.files.findFile({
+  name: "report.docx",
+});
+```
+
+**`files.upload`** — Upload a file to a path in OneDrive.
+
+```ts
+await corsair.onedrive.api.files.upload({
+  path: "/Documents/report.txt",
+  content: "file content",
+});
+```
+
+**`files.createFolder`** — Create a folder at a parent path.
+
+```ts
+await corsair.onedrive.api.files.createFolder({
+  name: "New Folder",
+  parent_path: "/Documents",
+});
+```
+
+**`drive.get`** — Get information about the user's drive, including quota usage.
+
+```ts
+const drive = await corsair.onedrive.api.drive.get({});
+```
+
+**`permissions.createLink`** — Create a sharing link for a file or folder.
+
+```ts
+await corsair.onedrive.api.permissions.createLink({
+  item_id: "item-id",
+  type: "view",
+  scope: "anonymous",
+});
+```
+
+**`sharepoint.getSite`** — Get a SharePoint site by ID.
+
+```ts
+const site = await corsair.onedrive.api.sharepoint.getSite({
+  site_id: "site-id",
+});
+```
+
+## Database
+
+The OneDrive plugin caches file and drive metadata locally for fast queries.
+
+**Synced entities:** `files`, `drives`
+
+### Files schema
+
+```ts
+{
+  id: string;
+  name?: string;
+  size?: number;
+  createdDateTime?: string;
+  lastModifiedDateTime?: string;
+  webUrl?: string;
+  parentReference?: {
+    driveId?: string;
+    id?: string;
+    path?: string;
+  };
+  file?: { mimeType?: string };
+  folder?: { childCount?: number };
+}
+```
+
+### Drives schema
+
+```ts
+{
+  id: string;
+  name?: string;
+  driveType?: string;
+  owner?: {
+    user?: { displayName?: string; email?: string };
+  };
+  quota?: {
+    used?: number;
+    remaining?: number;
+    total?: number;
+  };
+}
+```
+
+### Querying cached data
+
+```ts
+// Find a file by name
+const docs = await corsair.onedrive.db.files.search({
+  data: { name: "report.docx" },
+});
+
+// List all drives
+const drives = await corsair.onedrive.db.drives.search({ data: {} });
+
+// Multi-tenant query
+const tenant = corsair.withTenant("user-123");
+const tenantFiles = await tenant.onedrive.db.files.search({ data: {} });
+```
+
+<CardGroup cols={2}>
+  <Card title="Authentication concepts" icon="key" href="/concepts/auth">
+    Learn how Corsair manages Microsoft OAuth tokens.
+  </Card>
+  <Card title="Database concepts" icon="database" href="/concepts/database">
+    Understand synced entities and local querying patterns.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Isolate credentials and data per user with withTenant().
+  </Card>
+  <Card title="Hooks concepts" icon="code" href="/concepts/hooks">
+    Add before/after logic to any API call with hooks.
+  </Card>
+</CardGroup>

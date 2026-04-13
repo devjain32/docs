@@ -1,0 +1,264 @@
+---
+title: "Grafana plugin: logs, health checks, and dashboards"
+description: "Connect Grafana to your Corsair agent. Ingest OTLP logs into Loki, check server health, query public dashboards, inspect ring status, and retrieve JWKS keys."
+---
+
+The Grafana plugin lets your Corsair agent interact with a Grafana instance and its ecosystem. You can send OTLP logs to Grafana Loki, check server health and enterprise license status, query data from public dashboards, inspect Mimir/Loki ring component status, list store-gateway tenants, and retrieve JWKS public keys for token verification.
+
+<Note>
+The Grafana plugin does not support incoming webhooks. Grafana has no outbound webhook triggers in the current API specification.
+</Note>
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/grafana
+```
+```bash pnpm
+pnpm install @corsair-dev/grafana
+```
+```bash yarn
+yarn add @corsair-dev/grafana
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`. You can also pass the Grafana instance URL directly:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { grafana } from "@corsair-dev/grafana";
+
+export const corsair = createCorsair({
+  plugins: [
+    grafana({
+      key: process.env.GRAFANA_SERVICE_ACCOUNT_TOKEN,
+      grafanaUrl: "https://your-org.grafana.net",
+    }),
+  ],
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Authentication method. Defaults to `'api_key'` |
+| `key` | `string` | Grafana Service Account Token. If omitted, the token is read from the database |
+| `grafanaUrl` | `string` | Base URL of your Grafana instance (e.g. `https://example.grafana.net`) |
+| `hooks` | `object` | Per-endpoint hooks for custom logic |
+| `errorHandlers` | `object` | Custom error handler overrides |
+| `permissions` | `object` | Permission configuration for AI agent access |
+
+## Credentials
+
+The plugin authenticates with a Grafana Service Account Token (bearer token).
+
+<Steps>
+  <Step title="Create a Service Account">
+    In your Grafana instance, go to **Administration → Service Accounts** and click **Add service account**. Give it a name and select an appropriate role (e.g. Viewer for read-only operations, Editor for log ingestion).
+  </Step>
+  <Step title="Generate a token">
+    Open the service account, click **Add service account token**, set an expiry if needed, and click **Generate token**. Copy the token immediately — it is only shown once.
+  </Step>
+  <Step title="Store the credential">
+    ```bash
+    pnpm corsair setup --grafana api_key=your-service-account-token
+    ```
+
+    You can also store the Grafana instance URL alongside the token so it doesn't need to be hard-coded:
+
+    ```bash
+    pnpm corsair setup --grafana grafana_url=https://your-org.grafana.net
+    ```
+  </Step>
+</Steps>
+
+## API reference
+
+### Health
+
+**Check server health**
+
+Returns the Grafana server version, commit hash, and database connection status.
+
+```ts
+const health = await corsair.grafana.api.health.get({});
+// health.data.version, health.data.database
+```
+
+**Check enterprise license status**
+
+```ts
+const status = await corsair.grafana.api.status.get({});
+// status.data.license_available
+```
+
+### Logs
+
+**Send OTLP logs to Grafana Loki**
+
+```ts
+await corsair.grafana.api.logs.createOtlp({
+  resourceLogs: [
+    {
+      resource: {
+        attributes: [
+          { key: "service.name", value: { stringValue: "my-api" } },
+        ],
+      },
+      scopeLogs: [
+        {
+          logRecords: [
+            {
+              timeUnixNano: String(Date.now() * 1_000_000),
+              severityText: "ERROR",
+              severityNumber: 17,
+              body: { stringValue: "Unhandled exception in request handler" },
+              attributes: [
+                { key: "http.status_code", value: { intValue: 500 } },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  ],
+});
+```
+
+### Dashboards
+
+**Query a public dashboard panel**
+
+Retrieves panel data from a public dashboard using its access token. Useful for reading metrics without requiring authentication on the dashboard side.
+
+```ts
+const result = await corsair.grafana.api.dashboards.queryPublic({
+  access_token: "your-dashboard-access-token",
+  panel_id: 3,
+  from: "now-1h",
+  to: "now",
+  intervalMs: 60000,
+  maxDataPoints: 60,
+});
+// result.data.results contains the panel query results keyed by RefID
+```
+
+### Ring status
+
+These endpoints query Grafana's ring component status pages and return the raw content for inspection.
+
+**Distributor HA tracker ring**
+
+```ts
+const ring = await corsair.grafana.api.ring.getDistributorHaTracker({});
+```
+
+**Index gateway ring**
+
+```ts
+const ring = await corsair.grafana.api.ring.getIndexGateway({});
+```
+
+**Overrides exporter ring**
+
+```ts
+const ring = await corsair.grafana.api.ring.getOverridesExporter({});
+```
+
+**Ruler ring**
+
+```ts
+const ring = await corsair.grafana.api.ring.getRuler({});
+```
+
+### Store gateway
+
+**List store-gateway tenants**
+
+```ts
+const tenants = await corsair.grafana.api.storeGateway.getTenants({});
+```
+
+### JWKS
+
+**Retrieve public JWKS keys**
+
+```ts
+const jwks = await corsair.grafana.api.jwks.retrieve({});
+// jwks.data.keys — array of JSON Web Keys
+```
+
+## Database
+
+The plugin caches responses from certain endpoints for local querying.
+
+**Cached entities:** `healthStatus`, `logs`, `dashboardQueries`, `ringStatus`, `jwksKeys`
+
+**Health status schema**
+
+```ts
+{
+  id: string;
+  version?: string;
+  commit?: string;
+  database?: string;
+  enterpriseCommit?: string;
+  licenseAvailable?: boolean;
+  checkedAt?: Date | null;
+}
+```
+
+**Log schema**
+
+```ts
+{
+  id: string;
+  timeUnixNano?: string;
+  severityText?: string;
+  severityNumber?: number;
+  body?: string;
+  traceId?: string;
+  spanId?: string;
+  flags?: number;
+  resource?: Record<string, string>;
+  scope?: string;
+  scopeVersion?: string;
+  droppedAttributesCount?: number;
+  createdAt?: Date | null;
+}
+```
+
+**Dashboard query schema**
+
+```ts
+{
+  id: string;
+  accessToken: string;
+  panelId: number;
+  from?: string;
+  to?: string;
+  intervalMs?: number;
+  maxDataPoints?: number;
+  results?: unknown;
+  queriedAt?: Date | null;
+}
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Sentry plugin" icon="bug" href="/plugins/sentry">
+    Triage errors from Sentry alongside your Grafana metrics.
+  </Card>
+  <Card title="PagerDuty plugin" icon="bell" href="/plugins/pagerduty">
+    Trigger incidents in PagerDuty from Grafana health checks.
+  </Card>
+  <Card title="Amplitude plugin" icon="chart-line" href="/plugins/amplitude">
+    Track analytics events alongside observability data.
+  </Card>
+  <Card title="Authentication" icon="key" href="/concepts/auth">
+    Learn how Corsair manages Service Account Tokens.
+  </Card>
+</CardGroup>

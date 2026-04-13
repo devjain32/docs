@@ -1,0 +1,97 @@
+---
+title: "Use Corsair with the Anthropic TypeScript SDK"
+description: "Wire Corsair into the Anthropic TypeScript SDK using AnthropicProvider. build() is synchronous — pass the result straight to toolRunner."
+---
+
+The `AnthropicProvider` adapter translates Corsair's four tools into the native tool format expected by `@anthropic-ai/sdk`. Because the Anthropic SDK's tool types are available as a direct import (not an optional peer dependency), `build()` is synchronous — you call it once, get back an array of tools, and pass them directly to any Anthropic API call.
+
+## Install
+
+```bash
+npm install @anthropic-ai/sdk @corsair-dev/mcp
+```
+
+## Usage
+
+<Steps>
+  <Step title="Create the provider and build tools">
+    Instantiate `AnthropicProvider` and call `build({ corsair })` with your configured Corsair instance. The call is synchronous and returns the tools immediately.
+
+    ```ts title="agent.ts"
+    import Anthropic from '@anthropic-ai/sdk';
+    import { AnthropicProvider } from '@corsair-dev/mcp';
+    import { corsair } from './corsair';
+
+    const provider = new AnthropicProvider();
+    const tools = provider.build({ corsair }); // synchronous
+    ```
+  </Step>
+  <Step title="Pass tools to toolRunner">
+    Create an Anthropic client and pass the tools to `client.beta.messages.toolRunner`. The tool runner handles the entire tool-call loop — it calls tools on the model's behalf and continues until the model produces a final text response.
+
+    ```ts title="agent.ts"
+    const client = new Anthropic();
+
+    const message = await client.beta.messages.toolRunner({
+        model: 'claude-sonnet-4-6',
+        max_tokens: 4096,
+        tools,
+        messages: [{
+            role: 'user',
+            content: 'List my GitHub repos with the most open issues.',
+        }],
+    });
+
+    for (const block of message.content) {
+        if (block.type === 'text') console.log(block.text);
+    }
+    ```
+  </Step>
+</Steps>
+
+## Full example
+
+```ts title="agent.ts"
+import Anthropic from '@anthropic-ai/sdk';
+import { AnthropicProvider } from '@corsair-dev/mcp';
+import { corsair } from './corsair';
+
+const provider = new AnthropicProvider();
+const tools = provider.build({ corsair }); // synchronous
+const client = new Anthropic();
+
+const message = await client.beta.messages.toolRunner({
+    model: 'claude-sonnet-4-6',
+    max_tokens: 4096,
+    tools,
+    messages: [{
+        role: 'user',
+        content: 'List my GitHub repos with the most open issues.',
+    }],
+});
+
+for (const block of message.content) {
+    if (block.type === 'text') console.log(block.text);
+}
+```
+
+## What the tools look like
+
+Each tool returned by `build()` conforms to the Anthropic `Tool` type and includes two extra helpers for use in a manual agent loop:
+
+| Property | Type | Description |
+|---|---|---|
+| `type` | `'custom'` | Required by the Anthropic SDK for custom tools |
+| `name` | `string` | Tool name (e.g., `corsair_setup`, `run_script`) |
+| `description` | `string` | Plain-language description passed to the model |
+| `input_schema` | `Tool.InputSchema` | JSON Schema (OpenAPI 3.0) for the tool's parameters |
+| `run` | `(args) => Promise<string>` | Execute the tool and return a plain string result |
+| `parse` | `(content) => Record<string, unknown>` | Validate raw model input against the tool's schema |
+
+<Note>
+  `run` and `parse` are only needed if you are building a manual agent loop. When using `toolRunner`, the SDK calls the tool and handles the response automatically — you do not need to call `run` or `parse` directly.
+</Note>
+
+<Tip>
+  `build()` is synchronous. You can call it at module load time and reuse the `tools` array across multiple requests without any performance cost.
+</Tip>

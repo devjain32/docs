@@ -1,0 +1,122 @@
+---
+title: "Use Corsair with Vercel AI SDK over HTTP"
+description: "Expose Corsair as an HTTP MCP server with Express, then connect from a Vercel AI SDK client using createVercelAiMcpClient and generateText."
+---
+
+The Vercel AI SDK connects to MCP servers over HTTP rather than in-process. To use Corsair with Vercel AI, you run a small Express server that exposes Corsair as an MCP endpoint, then connect to it from your Vercel AI application using `createVercelAiMcpClient`. This two-process model makes it straightforward to deploy Corsair as a shared service that multiple clients can connect to.
+
+## Install
+
+<Tabs>
+  <Tab title="Server">
+    ```bash
+    npm install express @corsair-dev/mcp
+    ```
+  </Tab>
+  <Tab title="Client">
+    ```bash
+    npm install ai @ai-sdk/mcp @ai-sdk/anthropic @corsair-dev/mcp
+    ```
+  </Tab>
+</Tabs>
+
+## Setup
+
+### Server
+
+Create an Express app and mount Corsair's MCP router at `/mcp`. `createMcpRouter` accepts a factory function that produces a new `createBaseMcpServer` instance per request, ensuring each connection gets a fresh server context.
+
+```ts title="server.ts"
+import express from 'express';
+import { createBaseMcpServer, createMcpRouter } from '@corsair-dev/mcp';
+import { corsair } from './corsair';
+
+const app = express();
+app.use(express.json());
+app.use('/mcp', createMcpRouter(() => createBaseMcpServer({ corsair })));
+app.listen(3000, () => console.log('MCP server on :3000'));
+```
+
+### Client
+
+Use `createVercelAiMcpClient` to connect to the running MCP server. Call `client.tools()` to retrieve the tool definitions in Vercel AI SDK format, then pass them to `generateText`. Call `client.close()` when you are done to release the connection.
+
+```ts title="agent.ts"
+import { generateText } from 'ai';
+import { anthropic } from '@ai-sdk/anthropic';
+import { createVercelAiMcpClient } from '@corsair-dev/mcp';
+
+const client = await createVercelAiMcpClient({
+    url: 'http://localhost:3000/mcp',
+});
+
+const tools = await client.tools();
+
+const { text } = await generateText({
+    model: anthropic('claude-sonnet-4-6'),
+    tools,
+    prompt: 'List my GitHub repos with the most open issues.',
+    maxSteps: 10,
+});
+
+console.log(text);
+await client.close();
+```
+
+## Full example
+
+<CodeGroup>
+
+```ts title="server.ts"
+import express from 'express';
+import { createBaseMcpServer, createMcpRouter } from '@corsair-dev/mcp';
+import { corsair } from './corsair';
+
+const app = express();
+app.use(express.json());
+app.use('/mcp', createMcpRouter(() => createBaseMcpServer({ corsair })));
+app.listen(3000, () => console.log('MCP server on :3000'));
+```
+
+```ts title="agent.ts"
+import { generateText } from 'ai';
+import { anthropic } from '@ai-sdk/anthropic';
+import { createVercelAiMcpClient } from '@corsair-dev/mcp';
+
+const client = await createVercelAiMcpClient({
+    url: 'http://localhost:3000/mcp',
+});
+
+const tools = await client.tools();
+
+const { text } = await generateText({
+    model: anthropic('claude-sonnet-4-6'),
+    tools,
+    prompt: 'List my GitHub repos with the most open issues.',
+    maxSteps: 10,
+});
+
+console.log(text);
+await client.close();
+```
+
+</CodeGroup>
+
+## `createVercelAiMcpClient` options
+
+| Option | Type | Required | Description |
+|---|---|---|---|
+| `url` | `string` | Yes | Full URL of the MCP server endpoint (e.g., `http://localhost:3000/mcp`) |
+| `headers` | `Record<string, string>` | No | Additional HTTP headers to include on every request — useful for auth tokens |
+
+## `maxSteps`
+
+Set `maxSteps` in `generateText` to allow the model to make multiple tool calls in a single conversation turn. Without it, the model can only call one tool before stopping. A value of `10` is a reasonable starting point for most tasks.
+
+<Warning>
+  Always call `client.close()` after you are finished with a client instance. The MCP client holds an open HTTP connection — failing to close it will leave connections dangling, especially in short-lived environments like serverless functions.
+</Warning>
+
+<Tip>
+  The Express MCP server is stateless — each request is independent. You can deploy it behind a load balancer or run multiple instances without any coordination required.
+</Tip>

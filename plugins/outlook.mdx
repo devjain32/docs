@@ -1,0 +1,241 @@
+---
+title: "Outlook plugin: email, calendar, and contacts"
+description: "Connect your agent to Microsoft Outlook via OAuth 2.0. Send and read email, create calendar events, manage contacts, and sync data locally."
+---
+
+The Outlook plugin connects your agent or app to Microsoft Outlook through the Microsoft Graph API. You can send and list messages, reply to email, create and read calendar events, manage contacts, and query everything from a local cache. OAuth 2.0 via the Microsoft identity platform is handled by Corsair.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/outlook
+```
+```bash pnpm
+pnpm add @corsair-dev/outlook
+```
+```bash yarn
+yarn add @corsair-dev/outlook
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```typescript title="corsair.ts"
+import { createCorsair } from 'corsair';
+import { outlook } from '@corsair-dev/outlook';
+
+export const corsair = createCorsair({
+  plugins: [outlook()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+The plugin accepts these options:
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'oauth_2'` | Auth method (default: `'oauth_2'`) |
+| `key` | `string` | OAuth token — prefer DB storage in production |
+| `webhookSecret` | `string` | Webhook secret for verification |
+| `hooks` | `object` | Logic that runs before/after API calls |
+| `webhookHooks` | `object` | Logic that runs before/after webhook events |
+| `errorHandlers` | `object` | Custom error handling per error type |
+
+## Credentials
+
+Outlook uses OAuth 2.0 via Azure Active Directory.
+
+<Steps>
+  <Step title="Register an app in Azure">
+    Go to the [Azure portal](https://portal.azure.com), navigate to **Azure Active Directory → App registrations**, and click **New registration**. Fill in the app name and add a redirect URI under **Web** (e.g., `http://localhost:3456/callback`).
+  </Step>
+  <Step title="Add API permissions">
+    Under **API permissions → Add a permission → Microsoft Graph**, add delegated permissions:
+    - `Mail.ReadWrite` — Read and write email
+    - `Mail.Send` — Send email
+    - `Calendars.ReadWrite` — Read and write calendars
+    - `Contacts.ReadWrite` — Read and write contacts
+  </Step>
+  <Step title="Create a client secret">
+    Under **Certificates & secrets → New client secret**, create a secret and copy its **Value** immediately — you won't see it again.
+  </Step>
+  <Step title="Store credentials and authorize">
+    ```bash
+    pnpm corsair setup --outlook client_id=your-application-id client_secret=your-client-secret
+    pnpm corsair auth --plugin=outlook
+    ```
+
+    This opens a browser window to complete the Microsoft OAuth flow. Tokens are saved automatically.
+  </Step>
+</Steps>
+
+Find your **Application (Client) ID** under the app registration's **Overview** page.
+
+## API reference
+
+### Messages
+
+**Send an email**
+
+```typescript
+await corsair.outlook.api.messages.send({
+  subject: 'Hello from Corsair',
+  body: 'This is a test email.',
+  to: 'recipient@example.com',
+});
+```
+
+**List messages**
+
+```typescript
+const messages = await corsair.outlook.api.messages.list({
+  folder: 'inbox',
+});
+```
+
+**Reply to a message**
+
+```typescript
+await corsair.outlook.api.messages.reply({
+  message_id: 'message-id',
+  body: 'Thanks for reaching out!',
+});
+```
+
+### Calendar events
+
+**Create an event**
+
+```typescript
+await corsair.outlook.api.events.create({
+  subject: 'Team Meeting',
+  start: { dateTime: '2024-01-15T10:00:00', timeZone: 'UTC' },
+  end: { dateTime: '2024-01-15T11:00:00', timeZone: 'UTC' },
+});
+```
+
+**List calendars**
+
+```typescript
+const calendars = await corsair.outlook.api.calendars.list({});
+```
+
+### Contacts
+
+**Create a contact**
+
+```typescript
+await corsair.outlook.api.contacts.create({
+  givenName: 'Jane',
+  surname: 'Doe',
+  emailAddresses: [{ address: 'jane@example.com' }],
+});
+```
+
+## Database
+
+Corsair syncs Outlook data to your local database when you make API calls.
+
+**Synced entities:** `messages`, `events`, `contacts`
+
+```typescript
+// Find unread messages
+const unread = await corsair.outlook.db.messages.search({
+  data: { isRead: false },
+});
+
+// Find draft messages
+const drafts = await corsair.outlook.db.messages.search({
+  data: { isDraft: true },
+});
+
+// Find events that aren't cancelled
+const upcoming = await corsair.outlook.db.events.search({
+  data: { isCancelled: false },
+});
+
+// Find contacts by company
+const contacts = await corsair.outlook.db.contacts.search({
+  data: { companyName: 'Acme Inc' },
+});
+```
+
+**Messages schema**
+
+```typescript
+{
+  id: string;
+  subject?: string;
+  bodyPreview?: string;
+  from?: { emailAddress?: { name?: string; address?: string } };
+  toRecipients?: Array<{ emailAddress?: { name?: string; address?: string } }>;
+  isRead?: boolean;
+  isDraft?: boolean;
+  receivedDateTime?: string;
+  hasAttachments?: boolean;
+}
+```
+
+**Events schema**
+
+```typescript
+{
+  id: string;
+  subject?: string;
+  start?: { dateTime?: string; timeZone?: string };
+  end?: { dateTime?: string; timeZone?: string };
+  location?: { displayName?: string };
+  isAllDay?: boolean;
+  isCancelled?: boolean;
+  organizer?: { emailAddress?: { name?: string; address?: string } };
+}
+```
+
+**Contacts schema**
+
+```typescript
+{
+  id: string;
+  displayName?: string;
+  givenName?: string;
+  surname?: string;
+  emailAddresses?: Array<{ name?: string; address?: string }>;
+  businessPhones?: string[];
+  mobilePhone?: string;
+  jobTitle?: string;
+  companyName?: string;
+}
+```
+
+## Multi-tenancy
+
+Each user connects their own Outlook account by going through a separate OAuth flow:
+
+```typescript
+const tenant = corsair.withTenant('user-123');
+
+const messages = await tenant.outlook.api.messages.list({ folder: 'inbox' });
+```
+
+See [Multi-Tenancy](/concepts/multi-tenancy) for the full setup guide.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Core concepts: auth" icon="key" href="/concepts/auth">
+    How Corsair manages Microsoft OAuth tokens.
+  </Card>
+  <Card title="Core concepts: database" icon="database" href="/concepts/database">
+    Querying synced messages, events, and contacts.
+  </Card>
+  <Card title="Core concepts: webhooks" icon="webhook" href="/concepts/webhooks">
+    How webhook routing works with Corsair.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Connect multiple Outlook accounts in one app.
+  </Card>
+</CardGroup>

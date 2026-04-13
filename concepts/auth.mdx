@@ -1,0 +1,162 @@
+---
+title: "Authentication: API Keys, OAuth 2.0, and Encryption"
+description: "Configure API key or OAuth 2.0 auth per plugin, understand how Corsair's envelope encryption protects stored credentials, and bring your own KMS if needed."
+---
+
+Corsair handles all credential management for your integrations. You declare an `authType` and credentials when you register a plugin, and Corsair takes care of storing, encrypting, refreshing, and retrieving the right credentials — including when you're running multiple tenants.
+
+## Auth Types
+
+Each plugin can use one of two auth types. You set this when you register the plugin in `createCorsair`.
+
+### API Key
+
+Use `api_key` for integrations that authenticate with a static token — a bot token, a personal access token, or a service account key:
+
+```ts title="src/server/corsair.ts"
+import { createCorsair } from 'corsair';
+import { slack } from '@corsair-dev/slack';
+
+export const corsair = createCorsair({
+    plugins: [
+        slack({
+            authType: 'api_key',
+            credentials: { botToken: process.env.SLACK_BOT_TOKEN },
+        }),
+    ],
+    database: db,
+    kek: process.env.CORSAIR_KEK!,
+});
+```
+
+### OAuth 2.0
+
+Use `oauth_2` for integrations that require a user authorization flow. You provide your app's `clientId` and `clientSecret`, and Corsair handles the rest — including token storage and refresh:
+
+```ts title="src/server/corsair.ts"
+import { createCorsair } from 'corsair';
+import { linear } from '@corsair-dev/linear';
+
+export const corsair = createCorsair({
+    plugins: [
+        linear({
+            authType: 'oauth_2',
+            credentials: {
+                clientId: process.env.LINEAR_CLIENT_ID,
+                clientSecret: process.env.LINEAR_CLIENT_SECRET,
+            },
+        }),
+    ],
+    database: db,
+    kek: process.env.CORSAIR_KEK!,
+});
+```
+
+You can mix auth types across plugins in the same `createCorsair` call:
+
+```ts title="src/server/corsair.ts"
+export const corsair = createCorsair({
+    multiTenancy: true,
+    plugins: [
+        slack({
+            authType: 'api_key',
+            credentials: { botToken: process.env.SLACK_BOT_TOKEN },
+        }),
+        linear({
+            authType: 'oauth_2',
+            credentials: {
+                clientId: process.env.LINEAR_CLIENT_ID,
+                clientSecret: process.env.LINEAR_CLIENT_SECRET,
+            },
+        }),
+    ],
+    database: db,
+    kek: process.env.CORSAIR_KEK!,
+});
+```
+
+## Automatic Token Refresh
+
+When you use OAuth 2.0, access tokens expire. Corsair handles rotation automatically:
+
+1. Before making a request, Corsair checks whether the stored access token is expired.
+2. If it is, Corsair uses the stored refresh token to obtain a new access token.
+3. Corsair stores the new token and proceeds with the original request.
+
+You never write any token refresh logic. The integration call just works, regardless of whether the token was fresh or needed rotation.
+
+## Envelope Encryption
+
+All credentials Corsair stores are encrypted using envelope encryption. The model works like this:
+
+1. You set one **KEK** (Key Encryption Key) in your environment.
+2. Each account (connection) gets its own **DEK** (Data Encryption Key) generated at creation time.
+3. Credentials are encrypted with the account's DEK.
+4. The DEK is encrypted with your KEK and stored alongside the credentials.
+
+```bash title=".env"
+CORSAIR_KEK=your-key-encryption-key
+```
+
+The practical benefit: compromising one account's data does not expose credentials for any other account, because each account has a different DEK. Your KEK is the only key you need to protect.
+
+<Warning>
+Store `CORSAIR_KEK` in a secrets manager in production (AWS Secrets Manager, HashiCorp Vault, etc.). Never commit it to source control or log it. Losing this key makes stored credentials unrecoverable.
+</Warning>
+
+## Bring Your Own KMS
+
+If you manage your own Key Management Service (AWS KMS, Google Cloud KMS, etc.), you can bypass Corsair's built-in encryption entirely. Decrypt the credential yourself before passing it to the plugin:
+
+```ts title="src/server/corsair.ts"
+export const corsair = createCorsair({
+    plugins: [
+        slack({
+            authType: 'api_key',
+            credentials: {
+                // Decrypt with your KMS, pass the plaintext value
+                botToken: await kms.decrypt(process.env.SLACK_BOT_TOKEN_ENCRYPTED),
+            },
+        }),
+    ],
+    database: db,
+    kek: process.env.CORSAIR_KEK!,
+});
+```
+
+In this pattern your KMS is the source of truth for credential security, and Corsair never stores the plaintext token.
+
+## Multi-Tenant Credentials
+
+When you enable `multiTenancy: true`, each tenant has a completely separate set of credentials. Corsair automatically resolves the right credentials based on the tenant context:
+
+```ts title="example.ts"
+// Tenant A's Slack token — Corsair loads Tenant A's credentials
+const tenantA = corsair.withTenant('tenant_a');
+await tenantA.slack.api.messages.post({
+    channel: 'C01234567',
+    text: 'Hello from Tenant A',
+});
+
+// Tenant B's Slack token — completely separate, different credentials
+const tenantB = corsair.withTenant('tenant_b');
+await tenantB.slack.api.messages.post({
+    channel: 'C09876543',
+    text: 'Hello from Tenant B',
+});
+```
+
+You store per-user credentials when a user connects their account:
+
+```ts title="auth-callback.ts"
+export async function saveUserCredentials(userId: string, githubToken: string) {
+    const tenant = corsair.withTenant(userId);
+    await tenant.github.keys.set_api_key(githubToken);
+}
+```
+
+Each tenant's credentials are encrypted with a unique DEK. One tenant's token cannot be decrypted from another tenant's context.
+
+<Note>
+See [Multi-Tenancy](/concepts/multi-tenancy) for the full guide on scoping data and API calls per user.
+</Note>

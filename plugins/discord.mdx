@@ -1,0 +1,349 @@
+---
+title: "Discord plugin: messages, guilds, and interactions"
+description: "Connect your agent to Discord. Send messages, manage guild channels and members, and handle slash commands, button clicks, and modal submissions."
+---
+
+The Discord plugin lets your agent or app interact with Discord servers. You can send messages, reply to threads, react to messages, list guild members, and handle interaction events — slash commands, button clicks, and modal submissions — all with signature verification handled for you.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/discord
+```
+```bash pnpm
+pnpm add @corsair-dev/discord
+```
+```bash yarn
+yarn add @corsair-dev/discord
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```typescript title="corsair.ts"
+import { createCorsair } from 'corsair';
+import { discord } from '@corsair-dev/discord';
+
+export const corsair = createCorsair({
+  plugins: [discord()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+The plugin accepts these options:
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Auth method (default: `'api_key'`) |
+| `key` | `string` | Bot token — prefer DB storage in production |
+| `publicKey` | `string` | Ed25519 public key for webhook signature verification |
+| `hooks` | `object` | Logic that runs before/after API calls |
+| `webhookHooks` | `object` | Logic that runs before/after interaction events |
+| `errorHandlers` | `object` | Custom error handling per error type |
+
+## Credentials
+
+Discord uses bot token authentication. You need a bot token for API calls and your app's Ed25519 public key to verify incoming interactions.
+
+<Steps>
+  <Step title="Create a Discord application">
+    Go to the [Discord Developer Portal](https://discord.com/developers/applications), click **New Application**, and give it a name.
+  </Step>
+  <Step title="Create a bot">
+    Under **Bot**, click **Add Bot**. Copy the **Token** and store it securely.
+  </Step>
+  <Step title="Get your public key">
+    Under **General Information**, copy the **Public Key**. You need this to verify interaction payloads.
+  </Step>
+  <Step title="Store credentials">
+    ```bash
+    pnpm corsair setup --discord api_key=your-bot-token
+    pnpm corsair setup --discord public_key=your-public-key
+    ```
+  </Step>
+  <Step title="Invite the bot to your server">
+    Under **OAuth2 → URL Generator**, select the `bot` scope and the permissions your bot needs. Copy the generated URL and open it to invite the bot.
+  </Step>
+</Steps>
+
+Alternatively, pass credentials directly in the plugin config:
+
+```typescript title="corsair.ts"
+discord({
+  key: process.env.DISCORD_BOT_TOKEN,
+  publicKey: process.env.DISCORD_PUBLIC_KEY,
+})
+```
+
+## API reference
+
+### Messages
+
+**Send a message**
+
+```typescript
+await corsair.discord.api.messages.send({
+  channelId: '1234567890',
+  content: 'Hello from Corsair!',
+  embeds: [{ title: 'Embed Title', description: 'Embed body' }],
+});
+```
+
+**Reply to a message**
+
+```typescript
+await corsair.discord.api.messages.reply({
+  channelId: '1234567890',
+  messageId: '0987654321',
+  content: 'This is a reply!',
+});
+```
+
+**List recent messages**
+
+```typescript
+const messages = await corsair.discord.api.messages.list({
+  channelId: '1234567890',
+  limit: 50,
+});
+```
+
+**Edit a message**
+
+```typescript
+await corsair.discord.api.messages.edit({
+  channelId: '1234567890',
+  messageId: '0987654321',
+  content: 'Updated content',
+});
+```
+
+**Delete a message**
+
+```typescript
+await corsair.discord.api.messages.delete({
+  channelId: '1234567890',
+  messageId: '0987654321',
+});
+```
+
+### Threads
+
+**Create a thread**
+
+```typescript
+await corsair.discord.api.threads.create({
+  channelId: '1234567890',
+  name: 'Discussion Thread',
+  autoArchiveDuration: 1440,
+});
+```
+
+**Create a thread from a message**
+
+```typescript
+await corsair.discord.api.threads.createFromMessage({
+  channelId: '1234567890',
+  messageId: '0987654321',
+  name: 'Thread from message',
+});
+```
+
+### Reactions
+
+**Add a reaction**
+
+```typescript
+await corsair.discord.api.reactions.add({
+  channelId: '1234567890',
+  messageId: '0987654321',
+  emoji: '👍',
+});
+```
+
+**Remove a reaction**
+
+```typescript
+await corsair.discord.api.reactions.remove({
+  channelId: '1234567890',
+  messageId: '0987654321',
+  emoji: '👍',
+});
+```
+
+### Guilds and channels
+
+**List guilds**
+
+```typescript
+const guilds = await corsair.discord.api.guilds.list({ limit: 100 });
+```
+
+**List channels in a guild**
+
+```typescript
+const channels = await corsair.discord.api.channels.list({
+  guildId: '9876543210',
+});
+```
+
+**List guild members**
+
+```typescript
+const members = await corsair.discord.api.members.list({
+  guildId: '9876543210',
+  limit: 100,
+});
+```
+
+## Database
+
+Corsair syncs Discord data to your local database as you make API calls. Query it without hitting the Discord API every time.
+
+**Synced entities:** `guilds`, `channels`, `members`, `messages`
+
+```typescript
+// Find a guild by name
+const guilds = await corsair.discord.db.guilds.search({
+  data: { name: 'My Server' },
+});
+
+// List text channels in a guild
+const textChannels = await corsair.discord.db.channels.search({
+  data: { guild_id: '9876543210', type: 0 },
+});
+
+// Find members in a guild
+const members = await corsair.discord.db.members.search({
+  data: { guild_id: '9876543210' },
+  limit: 100,
+});
+
+// Find messages with role filter (in-memory)
+const allMembers = await corsair.discord.db.members.search({
+  data: { guild_id: '9876543210' },
+});
+const moderators = allMembers.data.filter(m => m.roles.includes('MOD_ROLE_ID'));
+```
+
+## Webhooks
+
+Discord sends interaction events (slash commands, button clicks, modals) to your **Interactions Endpoint URL**. Set this in the Discord Developer Portal under your app's **General Information**.
+
+```typescript title="app/api/webhook/route.ts"
+import { processWebhook } from 'corsair';
+import { corsair } from '@/server/corsair';
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+Set your Interactions Endpoint URL to `https://your-domain.com/api/webhook`.
+
+**Handle slash commands**
+
+```typescript title="corsair.ts"
+discord({
+  webhookHooks: {
+    interactions: {
+      applicationCommand: {
+        after: async (ctx, result) => {
+          await inngest.send({
+            name: 'discord/slash-command',
+            data: {
+              tenantId: ctx.tenantId,
+              commandName: result.data.data?.name,
+              userId: result.data.member?.user?.id,
+              guildId: result.data.guild_id,
+            },
+          });
+        },
+      },
+    },
+  },
+})
+```
+
+**Handle button clicks**
+
+```typescript title="corsair.ts"
+discord({
+  webhookHooks: {
+    interactions: {
+      messageComponent: {
+        after: async (ctx, result) => {
+          await inngest.send({
+            name: 'discord/button-clicked',
+            data: {
+              tenantId: ctx.tenantId,
+              customId: result.data.data?.custom_id,
+              userId: result.data.member?.user?.id,
+            },
+          });
+        },
+      },
+    },
+  },
+})
+```
+
+**Handle modal submissions**
+
+```typescript title="corsair.ts"
+discord({
+  webhookHooks: {
+    interactions: {
+      modalSubmit: {
+        after: async (ctx, result) => {
+          const fields = result.data.data?.components
+            ?.flatMap(row => row.components ?? []) ?? [];
+
+          await inngest.send({
+            name: 'discord/modal-submitted',
+            data: {
+              tenantId: ctx.tenantId,
+              modalId: result.data.data?.custom_id,
+              fields: Object.fromEntries(fields.map(f => [f.custom_id, f.value])),
+            },
+          });
+        },
+      },
+    },
+  },
+})
+```
+
+**Available webhook events**
+
+| Event | Trigger |
+|-------|---------|
+| `interactions.ping` | Endpoint verification (handled automatically) |
+| `interactions.applicationCommand` | Slash command or context menu action |
+| `interactions.messageComponent` | Button click or select menu choice |
+| `interactions.modalSubmit` | Modal dialog form submitted |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Core concepts: auth" icon="key" href="/concepts/auth">
+    How Corsair stores and manages bot credentials.
+  </Card>
+  <Card title="Core concepts: webhooks" icon="webhook" href="/concepts/webhooks">
+    How interaction event routing and verification work.
+  </Card>
+  <Card title="Core concepts: database" icon="database" href="/concepts/database">
+    Querying synced guild and message data.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Let users connect their own Discord servers.
+  </Card>
+</CardGroup>

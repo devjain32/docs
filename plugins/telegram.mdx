@@ -1,0 +1,226 @@
+---
+title: "Telegram plugin: send messages and manage chats"
+description: "Connect your agent to Telegram. Send messages and photos, manage bot chats, poll for updates, and cache message history in your local database."
+---
+
+The Telegram plugin connects your agent or app to a Telegram bot. You can send text messages and photos, query chat information, poll for incoming updates, and optionally register a webhook to receive events in real time. All bot authentication is handled by Corsair.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/telegram
+```
+```bash pnpm
+pnpm add @corsair-dev/telegram
+```
+```bash yarn
+yarn add @corsair-dev/telegram
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```typescript title="corsair.ts"
+import { createCorsair } from 'corsair';
+import { telegram } from '@corsair-dev/telegram';
+
+export const corsair = createCorsair({
+  plugins: [telegram()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+The plugin accepts these options:
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'bot_token'` | Auth method (default: `'bot_token'`) |
+| `key` | `string` | Bot token — prefer DB storage in production |
+| `webhookSecret` | `string` | Secret token for webhook verification |
+| `hooks` | `object` | Logic that runs before/after API calls |
+| `webhookHooks` | `object` | Logic that runs before/after webhook events |
+| `errorHandlers` | `object` | Custom error handling per error type |
+
+## Credentials
+
+Telegram uses bot token authentication. You get a token by creating a bot through BotFather.
+
+<Steps>
+  <Step title="Create a Telegram bot">
+    Open Telegram and search for **@BotFather**. Start a chat and send `/newbot`. Follow the prompts to choose a name and username for your bot.
+  </Step>
+  <Step title="Copy your token">
+    BotFather will send you a token like `123456789:ABCdef...`. Copy and store it securely.
+  </Step>
+  <Step title="Store the token">
+    ```bash
+    pnpm corsair setup --telegram bot_token=your-bot-token
+    ```
+  </Step>
+</Steps>
+
+**Webhook setup (optional)**
+
+If you want to receive real-time updates via webhook instead of polling, generate a random secret string and register it:
+
+```bash
+pnpm corsair setup --telegram webhook_signature=your-secret-token
+```
+
+Then register the webhook URL with Telegram:
+
+```typescript
+await corsair.telegram.api.webhook.setWebhook({
+  url: 'https://yourapp.com/api/webhook',
+  secret_token: 'your-secret-token',
+});
+```
+
+## API reference
+
+### Messages
+
+**Send a text message**
+
+```typescript
+await corsair.telegram.api.messages.sendMessage({
+  chat_id: '@mychannel',
+  text: 'Hello from Corsair!',
+});
+```
+
+You can also send to a numeric chat ID:
+
+```typescript
+await corsair.telegram.api.messages.sendMessage({
+  chat_id: 123456789,
+  text: 'Hello from Corsair!',
+});
+```
+
+**Send a photo**
+
+```typescript
+await corsair.telegram.api.messages.sendPhoto({
+  chat_id: '123456789',
+  photo: 'https://example.com/image.png',
+  caption: 'Check this out',
+});
+```
+
+### Chats
+
+**Get chat information**
+
+```typescript
+const chat = await corsair.telegram.api.chat.getChat({
+  chat_id: '@mychannel',
+});
+```
+
+### Updates
+
+**Get bot info**
+
+```typescript
+const me = await corsair.telegram.api.updates.getMe({});
+```
+
+**Poll for updates**
+
+```typescript
+const updates = await corsair.telegram.api.updates.getUpdates({
+  limit: 10,
+});
+```
+
+<Note>
+Use `getUpdates` for simple polling during development. For production, register a webhook so Telegram pushes events to your endpoint without needing to poll.
+</Note>
+
+## Database
+
+Corsair syncs Telegram data to your local database as the bot sends and receives messages.
+
+**Synced entities:** `messages`, `chats`
+
+```typescript
+// Get all messages
+const messages = await corsair.telegram.db.messages.search({
+  data: {},
+  limit: 20,
+});
+
+// Get messages from a specific chat
+const chatMessages = await corsair.telegram.db.messages.search({
+  data: { chat_id: '123456789' },
+});
+
+// List all chats the bot has interacted with
+const chats = await corsair.telegram.db.chats.search({ data: {} });
+```
+
+**Messages schema**
+
+```typescript
+{
+  id: string;
+  chat_id?: string | number;
+  text?: string;
+  from_id?: string;
+  from_username?: string;
+  date?: number;
+  reply_to_message_id?: number;
+}
+```
+
+**Chats schema**
+
+```typescript
+{
+  id: string;
+  type?: string;       // 'private' | 'group' | 'supergroup' | 'channel'
+  title?: string;
+  username?: string;
+  first_name?: string;
+  last_name?: string;
+}
+```
+
+## Multi-tenancy
+
+If each of your users operates their own Telegram bot, enable multi-tenancy and scope every call to the right tenant:
+
+```typescript
+const tenant = corsair.withTenant('user-123');
+
+await tenant.telegram.api.messages.sendMessage({
+  chat_id: '123456789',
+  text: 'Message for this tenant',
+});
+
+const messages = await tenant.telegram.db.messages.search({ data: {} });
+```
+
+See [Multi-Tenancy](/concepts/multi-tenancy) for the full setup guide.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Core concepts: auth" icon="key" href="/concepts/auth">
+    How Corsair stores and manages bot tokens.
+  </Card>
+  <Card title="Core concepts: database" icon="database" href="/concepts/database">
+    Querying cached messages and chat data.
+  </Card>
+  <Card title="Core concepts: webhooks" icon="webhook" href="/concepts/webhooks">
+    How to receive Telegram updates via webhook.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Support multiple bots or users in one app.
+  </Card>
+</CardGroup>

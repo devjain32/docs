@@ -1,0 +1,325 @@
+---
+title: "PagerDuty plugin: incidents, alerts, and on-call ops"
+description: "Connect PagerDuty to Corsair. Create, acknowledge, and resolve incidents, add notes, manage users, and react to incident lifecycle events via webhooks."
+---
+
+The PagerDuty plugin gives your Corsair agent full access to PagerDuty's incident management API. You can create and update incidents, add investigative notes, query log entries for the audit trail, look up on-call users, and handle real-time webhook events for the full incident lifecycle — from triggered to acknowledged to resolved.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/pagerduty
+```
+```bash pnpm
+pnpm install @corsair-dev/pagerduty
+```
+```bash yarn
+yarn add @corsair-dev/pagerduty
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { pagerduty } from "@corsair-dev/pagerduty";
+
+export const corsair = createCorsair({
+  plugins: [pagerduty()],
+});
+```
+
+You can also supply credentials inline:
+
+```ts title="corsair.ts"
+pagerduty({
+  key: process.env.PAGERDUTY_API_KEY,
+  webhookSecret: process.env.PAGERDUTY_WEBHOOK_SECRET,
+})
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Authentication method. Defaults to `'api_key'` |
+| `key` | `string` | PagerDuty API key. If omitted, the key is read from the database |
+| `webhookSecret` | `string` | Signing secret for verifying the `x-pagerduty-signature` header |
+| `hooks` | `object` | Per-endpoint hooks for custom logic |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handler overrides |
+| `permissions` | `object` | Permission configuration for AI agent access |
+
+## Credentials
+
+<Steps>
+  <Step title="Create a PagerDuty API key">
+    In PagerDuty, go to **Integrations → API Access Keys** and click **Create New API Key**. Give it a description and choose whether to make it read-only. Copy the key.
+  </Step>
+  <Step title="Store the credential">
+    ```bash
+    pnpm corsair setup --pagerduty api_key=your-api-key
+    ```
+  </Step>
+</Steps>
+
+**Webhook secret (optional)**
+
+When configuring a webhook subscription in PagerDuty, you'll receive a signing secret. Store it so Corsair can verify the `x-pagerduty-signature` header:
+
+```bash
+pnpm corsair setup --pagerduty webhook_signature=your-webhook-secret
+```
+
+## API reference
+
+### Incidents
+
+**Create an incident**
+
+```ts
+const incident = await corsair.pagerduty.api.incidents.create({
+  title: "Production database is unreachable",
+  serviceId: "SERVICE123",
+  urgency: "high",
+  from: "engineer@example.com",
+});
+```
+
+**List open incidents**
+
+```ts
+const incidents = await corsair.pagerduty.api.incidents.list({
+  statuses: ["triggered", "acknowledged"],
+  urgencies: ["high"],
+  limit: 25,
+});
+```
+
+**Get an incident**
+
+```ts
+const incident = await corsair.pagerduty.api.incidents.get({
+  id: "INC123",
+});
+```
+
+**Acknowledge an incident**
+
+```ts
+await corsair.pagerduty.api.incidents.update({
+  id: "INC123",
+  status: "acknowledged",
+  from: "engineer@example.com",
+});
+```
+
+**Resolve an incident**
+
+```ts
+await corsair.pagerduty.api.incidents.update({
+  id: "INC123",
+  status: "resolved",
+  resolution: "Fixed by reverting the failing deploy",
+  from: "engineer@example.com",
+});
+```
+
+### Incident notes
+
+**Add a note**
+
+```ts
+await corsair.pagerduty.api.incidentNotes.create({
+  incidentId: "INC123",
+  content: "Root cause identified: connection pool exhaustion under peak load.",
+  from: "engineer@example.com",
+});
+```
+
+**List notes on an incident**
+
+```ts
+const notes = await corsair.pagerduty.api.incidentNotes.list({
+  incidentId: "INC123",
+});
+```
+
+### Log entries
+
+**List log entries**
+
+```ts
+const entries = await corsair.pagerduty.api.logEntries.list({
+  is_overview: true,
+  limit: 25,
+});
+```
+
+**Get a log entry**
+
+```ts
+const entry = await corsair.pagerduty.api.logEntries.get({ id: "LOG123" });
+```
+
+### Users
+
+**Get a user**
+
+```ts
+const user = await corsair.pagerduty.api.users.get({ id: "USER123" });
+```
+
+## Database
+
+The plugin caches incident and user records locally for fast queries.
+
+**Synced entities:** `incidents`, `users`
+
+**Query incidents**
+
+```ts
+// Find triggered incidents
+const triggered = await corsair.pagerduty.db.incidents.search({
+  data: { status: "triggered" },
+});
+
+// Find high-urgency incidents for a specific service
+const serviceIncidents = await corsair.pagerduty.db.incidents.search({
+  data: { service_id: "SERVICE123", urgency: "high" },
+});
+```
+
+**Incidents schema**
+
+```ts
+{
+  id: string;
+  incident_number: number;
+  title: string;
+  status: string;       // "triggered" | "acknowledged" | "resolved"
+  urgency: string;      // "high" | "low"
+  service_id: string;
+  created_at: string;
+  resolved_at?: string;
+  html_url: string;
+}
+```
+
+**Multi-tenancy query**
+
+```ts
+const tenant = corsair.withTenant("org-123");
+const incidents = await tenant.pagerduty.db.incidents.search({
+  data: { urgency: "high", status: "triggered" },
+  limit: 10,
+});
+```
+
+**Query users**
+
+```ts
+const users = await corsair.pagerduty.db.users.search({
+  data: { email: "engineer@example.com" },
+});
+```
+
+**Users schema**
+
+```ts
+{
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  time_zone?: string;
+  html_url: string;
+}
+```
+
+## Webhooks
+
+The plugin processes PagerDuty webhook events automatically. Webhooks are identified by the `x-pagerduty-signature` header.
+
+```ts title="app/api/webhook/route.ts"
+import { processWebhook } from "corsair";
+import { corsair } from "@/server/corsair";
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+### Available events
+
+| Event | Fires when |
+|-------|-----------|
+| `incidents.triggered` | A new incident is triggered |
+| `incidents.acknowledged` | An incident is acknowledged |
+| `incidents.resolved` | An incident is resolved |
+| `incidents.assigned` | An incident is assigned or reassigned |
+
+**Handle incident trigger events**
+
+```ts title="corsair.ts"
+pagerduty({
+  webhookHooks: {
+    incidents: {
+      triggered: {
+        after: async (ctx, result) => {
+          const incident = result.data.event?.data;
+          console.log(`Incident triggered: ${incident?.title} (${incident?.urgency})`);
+          console.log(`Service: ${incident?.service?.name}`);
+        },
+      },
+      resolved: {
+        after: async (ctx, result) => {
+          const incident = result.data.event?.data;
+          console.log(`Incident resolved: ${incident?.id}`);
+        },
+      },
+    },
+  },
+})
+```
+
+**Triggered event payload**
+
+```ts
+{
+  event: {
+    id: string;
+    event_type: "incident.triggered";
+    occurred_at: string;
+    data: {
+      id: string;
+      title: string;
+      status: "triggered";
+      urgency: "high" | "low";
+      service: { id: string; name: string };
+      assignees: Array<{ id: string }>;
+    };
+  };
+}
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Sentry plugin" icon="bug" href="/plugins/sentry">
+    Route Sentry errors into PagerDuty incidents automatically.
+  </Card>
+  <Card title="Grafana plugin" icon="chart-area" href="/plugins/grafana">
+    Check Grafana health and trigger incidents on anomalies.
+  </Card>
+  <Card title="Amplitude plugin" icon="chart-line" href="/plugins/amplitude">
+    Correlate incident timelines with product analytics data.
+  </Card>
+  <Card title="Webhooks" icon="webhook" href="/concepts/webhooks">
+    Understand how Corsair routes and verifies incoming webhooks.
+  </Card>
+</CardGroup>

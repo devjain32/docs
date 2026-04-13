@@ -1,0 +1,232 @@
+---
+title: "Hooks: Intercept API Calls and Webhook Events in Corsair"
+description: "Define before and after hooks on API calls and webhook events. Validate inputs, transform arguments, and trigger side effects from a central plugin config."
+---
+
+Hooks let you intercept the lifecycle of API calls and webhook events to add custom logic — logging, validation, transformations, and side effects — without modifying the core request flow. You define hooks inside your plugin configuration, and Corsair calls them at the right point in the execution pipeline.
+
+## API Hooks
+
+API hooks run when you call a plugin's API methods. Define them under `hooks` in your plugin configuration. The structure is `hooks.[resource].[action].before` or `hooks.[resource].[action].after`:
+
+```ts title="src/server/corsair.ts"
+import { slack } from '@corsair-dev/slack';
+
+slack({
+    authType: 'api_key',
+    credentials: { botToken: process.env.SLACK_BOT_TOKEN },
+    hooks: {
+        channels: {
+            create: {
+                before: (ctx, args) => {
+                    console.log('Creating channel:', args.name);
+                    return { ctx, args };
+                },
+                after: (ctx, result) => {
+                    console.log('Channel created:', result.id);
+                },
+            },
+            archive: {
+                before: (ctx, args) => {
+                    console.log('Archiving channel:', args.channel);
+                    return { ctx, args };
+                },
+            },
+        },
+        messages: {
+            post: {
+                after: (ctx, result) => {
+                    console.log('Message posted:', result.ts);
+                },
+            },
+        },
+    },
+})
+```
+
+## Before Hooks
+
+Before hooks run immediately before an operation executes. They receive the arguments that will be passed to the API call and must return `{ ctx, args }`. You can modify the arguments, validate them, or throw an error to abort the operation.
+
+### Modify Arguments
+
+Transform the arguments before the API call is made:
+
+```ts title="src/server/corsair.ts"
+slack({
+    hooks: {
+        channels: {
+            create: {
+                before: (ctx, args) => {
+                    // Enforce a naming convention for all new channels
+                    return {
+                        ctx,
+                        args: {
+                            ...args,
+                            name: `team-${args.name}`,
+                        },
+                    };
+                },
+            },
+        },
+    },
+})
+```
+
+### Validate Input
+
+Check conditions and throw to stop the operation if they aren't met:
+
+```ts title="src/server/corsair.ts"
+slack({
+    hooks: {
+        messages: {
+            post: {
+                before: (ctx, args) => {
+                    if (args.text && args.text.length > 4000) {
+                        throw new Error('Message too long — Slack limit is 4000 characters');
+                    }
+                    return { ctx, args };
+                },
+            },
+        },
+    },
+})
+```
+
+### Log Actions
+
+Track every API call for debugging or auditing:
+
+```ts title="src/server/corsair.ts"
+slack({
+    hooks: {
+        channels: {
+            create: {
+                before: (ctx, args) => {
+                    console.log(`[Slack] Creating channel: ${args.name}`);
+                    return { ctx, args };
+                },
+            },
+        },
+    },
+})
+```
+
+## After Hooks
+
+After hooks run after an operation completes and the result is available. They receive the response from the API call. You can trigger side effects, send notifications, or log results:
+
+### Send Notifications
+
+Notify your team when something happens:
+
+```ts title="src/server/corsair.ts"
+slack({
+    hooks: {
+        channels: {
+            create: {
+                after: async (ctx, result) => {
+                    await sendSlackNotification({
+                        channel: '#ops',
+                        text: `New channel created: #${result.name}`,
+                    });
+                },
+            },
+        },
+    },
+})
+```
+
+### Log Results
+
+Record successful operations for audit trails:
+
+```ts title="src/server/corsair.ts"
+slack({
+    hooks: {
+        messages: {
+            post: {
+                after: (ctx, result) => {
+                    console.log(`Message sent: ${result.ts} in ${result.channel}`);
+                },
+            },
+        },
+    },
+})
+```
+
+## Webhook Hooks
+
+Webhook hooks run when Corsair processes an incoming webhook event. Define them under `webhookHooks`. They guarantee your logic runs every time that event type is processed — even when Corsair handles the database update automatically.
+
+```ts title="src/server/corsair.ts"
+slack({
+    authType: 'api_key',
+    credentials: { botToken: process.env.SLACK_BOT_TOKEN },
+    webhookHooks: {
+        messages: {
+            message: {
+                before: async (ctx, payload) => {
+                    console.log('Incoming message from:', payload.user);
+                    return { ctx, payload };
+                },
+                after: async (ctx, result) => {
+                    await analytics.track('slack_message_received', {
+                        channel: result.channel,
+                        user: result.user,
+                    });
+                },
+            },
+        },
+        reactions: {
+            added: {
+                after: async (ctx, result) => {
+                    console.log(`Reaction ${result.reaction} added in ${result.channel}`);
+                },
+            },
+        },
+    },
+})
+```
+
+See [Webhooks](/concepts/webhooks) for the full guide on webhook processing, including signature verification and out-of-order handling.
+
+## The Context Object
+
+Both before and after hooks receive a `ctx` object as their first argument. It gives you access to the plugin's configuration, database, and other endpoints:
+
+| Property | Type | Description |
+|---|---|---|
+| `ctx.options` | `object` | The plugin configuration options (including credentials) |
+| `ctx.db` | `object` | Typed database service clients for this plugin's resources |
+| `ctx.endpoints` | `object` | Bound API endpoints — call other APIs from within a hook |
+
+```ts title="example.ts"
+before: async (ctx, args) => {
+    // Read plugin configuration
+    console.log(ctx.options.credentials);
+
+    // Query the database inside a hook
+    const existing = await ctx.db.channels.findByResourceId(args.channel);
+    if (existing) {
+        throw new Error('Channel already exists in local database');
+    }
+
+    return { ctx, args };
+}
+```
+
+## Hook Execution Order
+
+When both a before hook and an after hook are defined on the same operation:
+
+1. The **before hook** runs first, with the original arguments.
+2. The **operation** executes using the (possibly modified) arguments.
+3. The **after hook** runs with the result of the operation.
+
+This ordering is consistent for both API hooks and webhook hooks.
+
+<Note>
+Before hooks must always return `{ ctx, args }` (for API hooks) or `{ ctx, payload }` (for webhook hooks). Failing to return these will cause the operation to fail. After hooks have no required return value.
+</Note>

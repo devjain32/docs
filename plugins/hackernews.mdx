@@ -1,0 +1,173 @@
+---
+title: "Hacker News plugin: read stories, items, and users"
+description: "Connect your AI agent to Hacker News to read top, new, and best stories, fetch items, look up user profiles, and search. No credentials required."
+---
+
+The Hacker News plugin gives your application read access to the public Hacker News API. You can retrieve top, new, best, Ask HN, and Show HN stories, fetch individual items (stories, comments, jobs), look up user profiles, and run full-text searches through the Algolia-powered search endpoint — all without any API credentials.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/hackernews
+```
+```bash pnpm
+pnpm install @corsair-dev/hackernews
+```
+```bash yarn
+yarn add @corsair-dev/hackernews
+```
+</CodeGroup>
+
+## Configuration
+
+Add the Hacker News plugin to your `createCorsair()` call:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { hackernews } from "@corsair-dev/hackernews";
+
+export const corsair = createCorsair({
+  plugins: [hackernews()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `hooks` | `object` | Lifecycle hooks to run before or after API calls |
+| `errorHandlers` | `object` | Custom error handling logic |
+
+<Note>
+The Hacker News API is public and does not require authentication. No credentials are needed to use this plugin.
+</Note>
+
+## API Reference
+
+**`stories.getTop`** — Get the current top stories.
+
+```ts
+const topStories = await corsair.hackernews.api.stories.getTop({});
+```
+
+**`stories.getNew`** — Get the newest stories.
+
+```ts
+const newStories = await corsair.hackernews.api.stories.getNew({});
+```
+
+**`stories.getBest`** — Get the best stories.
+
+```ts
+const bestStories = await corsair.hackernews.api.stories.getBest({});
+```
+
+**`stories.getAsk`** — Get Ask HN stories.
+
+```ts
+const askStories = await corsair.hackernews.api.stories.getAsk({});
+```
+
+**`stories.getShow`** — Get Show HN stories.
+
+```ts
+const showStories = await corsair.hackernews.api.stories.getShow({});
+```
+
+**`items.get`** — Get a specific item by ID. Items can be stories, comments, jobs, polls, or poll options.
+
+```ts
+const item = await corsair.hackernews.api.items.get({ id: 12345 });
+```
+
+**`users.get`** — Get a user's public profile.
+
+```ts
+const user = await corsair.hackernews.api.users.get({ id: "pg" });
+```
+
+**`search.search`** — Search stories and comments via Algolia.
+
+```ts
+const results = await corsair.hackernews.api.search.search({
+  query: "large language models",
+});
+```
+
+## Database
+
+The Hacker News plugin caches items and user profiles locally when API calls are made.
+
+**Synced entities:** `items`, `users`
+
+### Items schema
+
+```ts
+{
+  id: number;
+  type: "story" | "comment" | "job" | "poll" | "pollopt";
+  by?: string;              // Username of the author
+  time?: number;            // Unix timestamp
+  text?: string;            // Comment or post body (HTML)
+  dead?: boolean;
+  parent?: number;          // Parent item ID (for comments)
+  kids?: number[];          // Child item IDs
+  url?: string;             // Story URL
+  score?: number;
+  title?: string;
+  descendants?: number;     // Total comment count
+}
+```
+
+### Users schema
+
+```ts
+{
+  id: string;               // Username
+  created?: number;         // Unix timestamp
+  karma?: number;
+  about?: string;           // User bio (HTML)
+  submitted?: number[];     // IDs of submitted items
+}
+```
+
+### Querying cached data
+
+```ts
+// Get cached stories
+const stories = await corsair.hackernews.db.items.search({
+  data: { type: "story" },
+});
+
+// Get cached items by a specific author
+const byAuthor = await corsair.hackernews.db.items.search({
+  data: { by: "pg" },
+});
+
+// Look up a cached user profile
+const user = await corsair.hackernews.db.users.search({
+  data: { id: "pg" },
+});
+
+// Multi-tenant query
+const tenant = corsair.withTenant("user-123");
+const tenantStories = await tenant.hackernews.db.items.search({
+  data: { type: "story" },
+});
+```
+
+<CardGroup cols={2}>
+  <Card title="Database concepts" icon="database" href="/concepts/database">
+    Understand synced entities and local querying patterns.
+  </Card>
+  <Card title="Hooks concepts" icon="code" href="/concepts/hooks">
+    Add before/after logic to any API call with hooks.
+  </Card>
+  <Card title="Webhooks" icon="webhook" href="/guides/webhooks">
+    Set up webhooks to receive real-time events from your integrations.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Isolate data per user with withTenant().
+  </Card>
+</CardGroup>

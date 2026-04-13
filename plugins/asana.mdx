@@ -1,0 +1,244 @@
+---
+title: "Asana plugin: tasks, projects, and teams"
+description: "Connect your agent to Asana. Create and update tasks, list projects and sections, query team members, and cache task data in your local database."
+---
+
+The Asana plugin gives your agent or app access to Asana workspaces. You can create, update, and complete tasks, list projects and sections, query users and teams, and keep a local cache of task data for fast queries. Personal access token authentication is handled by Corsair.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/asana
+```
+```bash pnpm
+pnpm add @corsair-dev/asana
+```
+```bash yarn
+yarn add @corsair-dev/asana
+```
+</CodeGroup>
+
+## Configuration
+
+Register the plugin in `createCorsair()`:
+
+```typescript title="corsair.ts"
+import { createCorsair } from 'corsair';
+import { asana } from '@corsair-dev/asana';
+
+export const corsair = createCorsair({
+  plugins: [asana()],
+  database: db,
+  kek: process.env.CORSAIR_KEK!,
+});
+```
+
+The plugin accepts these options:
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Auth method (default: `'api_key'`) |
+| `key` | `string` | Personal access token — prefer DB storage in production |
+| `webhookSecret` | `string` | Webhook secret for verification |
+| `hooks` | `object` | Logic that runs before/after API calls |
+| `webhookHooks` | `object` | Logic that runs before/after webhook events |
+| `errorHandlers` | `object` | Custom error handling per error type |
+
+## Credentials
+
+Asana uses personal access token authentication.
+
+<Steps>
+  <Step title="Create a personal access token">
+    Log in to [Asana](https://app.asana.com), click your profile photo, go to **My Settings → Apps → Manage Developer Apps**. Under **Personal access tokens**, click **+ New access token**, give it a name, and copy it immediately.
+  </Step>
+  <Step title="Store the token">
+    ```bash
+    pnpm corsair setup --asana api_key=your-personal-access-token
+    ```
+  </Step>
+  <Step title="Set up webhooks (optional)">
+    Asana webhooks are created through the API. Use Corsair to register a webhook subscription for a project:
+
+    ```typescript
+    await corsair.asana.api.webhooks.create({
+      resource: 'project-id',
+      target: 'https://yourapp.com/api/webhook',
+      filters: [{ resource_type: 'task', action: 'added' }],
+    });
+    ```
+
+    Store the webhook secret returned from Asana:
+
+    ```bash
+    pnpm corsair setup --asana webhook_signature=your-webhook-secret
+    ```
+  </Step>
+</Steps>
+
+## API reference
+
+### Tasks
+
+**List tasks in a project**
+
+```typescript
+const tasks = await corsair.asana.api.projects.getTasks({
+  project_gid: 'project-id',
+});
+```
+
+**Create a task**
+
+```typescript
+await corsair.asana.api.tasks.create({
+  name: 'Fix login bug',
+  projects: ['project-id'],
+  notes: 'Users cannot log in with SSO credentials.',
+  due_on: '2024-01-15',
+  assignee: 'user-gid',
+});
+```
+
+**Update a task**
+
+```typescript
+await corsair.asana.api.tasks.update({
+  task_gid: 'task-id',
+  completed: true,
+});
+```
+
+**List tasks in a workspace**
+
+```typescript
+const tasks = await corsair.asana.api.tasks.list({
+  workspace: 'workspace-id',
+});
+```
+
+### Projects
+
+**List projects**
+
+```typescript
+const projects = await corsair.asana.api.projects.list({
+  workspace: 'workspace-id',
+});
+```
+
+### Users and teams
+
+**Get the current user**
+
+```typescript
+const me = await corsair.asana.api.users.getCurrent({});
+```
+
+**Get a team**
+
+```typescript
+const team = await corsair.asana.api.teams.get({
+  team_gid: 'team-id',
+});
+```
+
+## Database
+
+Corsair syncs Asana data to your local database as you make API calls.
+
+**Synced entities:** `tasks`, `projects`, `sections`
+
+```typescript
+// Find incomplete tasks
+const incomplete = await corsair.asana.db.tasks.search({
+  data: { completed: false },
+});
+
+// Find tasks assigned to a user
+const assigned = await corsair.asana.db.tasks.search({
+  data: { assignee: 'user-gid' },
+});
+
+// Find active projects
+const active = await corsair.asana.db.projects.search({
+  data: { archived: false },
+});
+
+// Find sections in a project
+const sections = await corsair.asana.db.sections.search({
+  data: { project: 'project-gid' },
+});
+```
+
+**Tasks schema**
+
+```typescript
+{
+  id: string;
+  gid?: string;
+  name?: string;
+  notes?: string;
+  completed?: boolean;
+  due_on?: string;
+  due_at?: string;
+  assignee?: string;
+  assignee_status?: string;
+  workspace?: string;
+  parent?: string;
+  created_at?: string;
+  modified_at?: string;
+}
+```
+
+**Projects schema**
+
+```typescript
+{
+  id: string;
+  gid?: string;
+  name?: string;
+  archived?: boolean;
+  color?: string;
+  notes?: string;
+  workspace?: string;
+  team?: string;
+  owner?: string;
+  created_at?: string;
+  modified_at?: string;
+}
+```
+
+## Multi-tenancy
+
+Scope calls and database queries to individual users or workspaces:
+
+```typescript
+const tenant = corsair.withTenant('user-123');
+
+const tasks = await tenant.asana.api.tasks.list({
+  workspace: 'workspace-id',
+});
+
+const cached = await tenant.asana.db.tasks.search({ data: {} });
+```
+
+See [Multi-Tenancy](/concepts/multi-tenancy) for the full setup guide.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Core concepts: auth" icon="key" href="/concepts/auth">
+    How Corsair stores personal access tokens.
+  </Card>
+  <Card title="Core concepts: database" icon="database" href="/concepts/database">
+    Querying synced tasks and project data.
+  </Card>
+  <Card title="Core concepts: webhooks" icon="webhook" href="/concepts/webhooks">
+    How webhook routing and verification work.
+  </Card>
+  <Card title="Multi-tenancy" icon="users" href="/concepts/multi-tenancy">
+    Connect multiple Asana workspaces in one app.
+  </Card>
+</CardGroup>

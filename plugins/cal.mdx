@@ -1,0 +1,310 @@
+---
+title: "Cal.com plugin: manage bookings and scheduling events"
+description: "Connect your AI agent to Cal.com to create, cancel, reschedule, and confirm bookings — with webhook support for the full booking lifecycle."
+---
+
+The Cal.com plugin lets your application manage the complete booking lifecycle through Cal.com's scheduling API. You can create new bookings, cancel or reschedule existing ones, confirm pending requests, and react to booking events in real time via webhooks.
+
+## Install
+
+<CodeGroup>
+```bash npm
+npm install @corsair-dev/cal
+```
+```bash pnpm
+pnpm install @corsair-dev/cal
+```
+```bash yarn
+yarn add @corsair-dev/cal
+```
+</CodeGroup>
+
+## Configuration
+
+Add the Cal.com plugin to your `createCorsair()` call:
+
+```ts title="corsair.ts"
+import { createCorsair } from "corsair";
+import { cal } from "@corsair-dev/cal";
+
+export const corsair = createCorsair({
+  plugins: [
+    cal({
+      key: process.env.CAL_API_KEY,
+      webhookSecret: process.env.CAL_WEBHOOK_SECRET,
+    }),
+  ],
+});
+```
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `authType` | `'api_key'` | Authentication method (defaults to `'api_key'`) |
+| `key` | `string` | API key. Uses stored credentials if omitted. |
+| `webhookSecret` | `string` | Webhook secret for `x-cal-signature-256` verification |
+| `hooks` | `object` | Lifecycle hooks to run before or after API calls |
+| `webhookHooks` | `object` | Handlers for incoming webhook events |
+| `errorHandlers` | `object` | Custom error handling logic |
+| `permissions` | `object` | Permission configuration for AI agent access |
+
+### Using hooks
+
+```ts title="corsair.ts"
+cal({
+  hooks: {
+    bookings: {
+      create: {
+        before: async (ctx, input) => {
+          console.log("Creating booking for event type:", input.eventTypeId);
+          return { ctx, input };
+        },
+      },
+    },
+  },
+})
+```
+
+## Credentials
+
+The Cal.com plugin uses an API key for authentication.
+
+<Steps>
+  <Step title="Get your Cal.com API key">
+    Log in to [cal.com](https://cal.com) and go to **Settings** → **Developer** → **API Keys**. Click **Add** to generate a new key and copy it.
+  </Step>
+  <Step title="Store the key">
+    ```bash
+    pnpm corsair setup --cal api_key=your-api-key
+    ```
+  </Step>
+  <Step title="(Optional) Store a webhook secret">
+    If you plan to receive webhooks, store the signing secret:
+    ```bash
+    pnpm corsair setup --cal webhook_signature=your-webhook-secret
+    ```
+  </Step>
+</Steps>
+
+## API Reference
+
+**`bookings.list`** — List all bookings with optional pagination and status filter.
+
+```ts
+const bookings = await corsair.cal.api.bookings.list({
+  limit: 20,
+  offset: 0,
+  status: "upcoming",
+});
+```
+
+**`bookings.get`** — Get a booking by UID.
+
+```ts
+const booking = await corsair.cal.api.bookings.get({
+  uid: "booking-uid-123",
+});
+```
+
+**`bookings.create`** — Create a new booking.
+
+```ts
+const booking = await corsair.cal.api.bookings.create({
+  eventTypeId: 12345,
+  start: "2024-02-15T10:00:00Z",
+  end: "2024-02-15T11:00:00Z",
+  name: "John Doe",
+  email: "john@example.com",
+  timeZone: "America/New_York",
+  notes: "Looking forward to the call",
+});
+```
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `eventTypeId` | `number` | Yes | Cal.com event type ID |
+| `start` | `string` | Yes | Start time (ISO 8601) |
+| `end` | `string` | Yes | End time (ISO 8601) |
+| `name` | `string` | Yes | Attendee name |
+| `email` | `string` | Yes | Attendee email |
+| `timeZone` | `string` | Yes | Attendee timezone |
+| `notes` | `string` | No | Additional notes |
+| `metadata` | `object` | No | Custom metadata |
+
+**`bookings.cancel`** — Cancel a booking.
+
+```ts
+await corsair.cal.api.bookings.cancel({
+  uid: "booking-uid-123",
+  reason: "Schedule conflict",
+});
+```
+
+**`bookings.reschedule`** — Move a booking to a new time.
+
+```ts
+const rescheduled = await corsair.cal.api.bookings.reschedule({
+  uid: "booking-uid-123",
+  start: "2024-02-20T14:00:00Z",
+  end: "2024-02-20T15:00:00Z",
+});
+```
+
+**`bookings.confirm`** — Confirm a pending booking.
+
+```ts
+await corsair.cal.api.bookings.confirm({ uid: "booking-uid-123" });
+```
+
+**`bookings.decline`** — Decline a pending booking.
+
+```ts
+await corsair.cal.api.bookings.decline({
+  uid: "booking-uid-123",
+  reason: "Not available at this time",
+});
+```
+
+## Database
+
+The Cal.com plugin caches booking data locally for fast queries.
+
+**Synced entities:** `bookings`
+
+### Bookings schema
+
+```ts
+{
+  uid: string;
+  title: string;
+  description?: string;
+  start_time: string;
+  end_time: string;
+  status: string;             // upcoming | past | cancelled | rescheduled
+  event_type_id?: number;
+  organizer_email: string;
+  organizer_name: string;
+  attendee_email?: string;
+  attendee_name?: string;
+  location?: string;
+  cancellation_reason?: string;
+  reschedule_reason?: string;
+  metadata?: Record<string, unknown>;
+}
+```
+
+### Querying cached data
+
+```ts
+// Get upcoming bookings
+const upcoming = await corsair.cal.db.bookings.search({
+  data: { status: "upcoming" },
+});
+
+// Get bookings by organizer
+const bookings = await corsair.cal.db.bookings.search({
+  data: { organizer_email: "host@example.com" },
+});
+
+// Multi-tenant query
+const tenant = corsair.withTenant("user-123");
+const tenantBookings = await tenant.cal.db.bookings.search({
+  data: { status: "upcoming" },
+});
+```
+
+## Webhooks
+
+Cal.com webhooks are identified by the `x-cal-signature-256` header. Register your webhook endpoint:
+
+```ts title="app/api/webhook/route.ts"
+import { processWebhook } from "corsair";
+import { corsair } from "@/server/corsair";
+
+export async function POST(request: Request) {
+  const headers = Object.fromEntries(request.headers);
+  const body = await request.json();
+
+  const result = await processWebhook(corsair, headers, body);
+  return result.response;
+}
+```
+
+### `bookings.bookingCreated`
+
+Fires when a new booking is created.
+
+```ts title="corsair.ts"
+cal({
+  webhookHooks: {
+    "bookings.bookingCreated": async (event) => {
+      console.log("New booking:", event.uid);
+      console.log("Attendee:", event.attendees?.[0]?.email);
+      console.log("Start time:", event.startTime);
+    },
+  },
+})
+```
+
+**Key fields:** `uid`, `title`, `startTime`, `endTime`, `attendees`, `organizer`, `eventType`, `status`
+
+### `bookings.bookingCancelled`
+
+Fires when a booking is cancelled.
+
+```ts title="corsair.ts"
+cal({
+  webhookHooks: {
+    "bookings.bookingCancelled": async (event) => {
+      console.log("Booking cancelled:", event.uid);
+      console.log("Reason:", event.cancellationReason);
+    },
+  },
+})
+```
+
+### `bookings.bookingRescheduled`
+
+Fires when a booking is moved to a new time.
+
+```ts title="corsair.ts"
+cal({
+  webhookHooks: {
+    "bookings.bookingRescheduled": async (event) => {
+      console.log("New time:", event.startTime);
+    },
+  },
+})
+```
+
+### `bookings.meetingEnded`
+
+Fires when a meeting ends. Use this to trigger follow-up workflows.
+
+```ts title="corsair.ts"
+cal({
+  webhookHooks: {
+    "bookings.meetingEnded": async (event) => {
+      console.log("Meeting ended:", event.uid);
+    },
+  },
+})
+```
+
+### `system.ping`
+
+Fires as a connectivity test when you first configure a webhook endpoint.
+
+<CardGroup cols={2}>
+  <Card title="Authentication concepts" icon="key" href="/concepts/auth">
+    Learn how Corsair stores and manages API keys.
+  </Card>
+  <Card title="Webhook concepts" icon="webhook" href="/concepts/webhooks">
+    Understand how Corsair routes and verifies webhook events.
+  </Card>
+  <Card title="Database concepts" icon="database" href="/concepts/database">
+    Learn about synced entities and querying patterns.
+  </Card>
+  <Card title="Hooks concepts" icon="code" href="/concepts/hooks">
+    Add before/after logic to any API call with hooks.
+  </Card>
+</CardGroup>

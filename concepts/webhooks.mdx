@@ -1,0 +1,188 @@
+---
+title: "Webhooks: One Endpoint, Automatic Routing and Verification"
+description: "Route all webhooks through one handler. Corsair auto-routes by source, verifies signatures, updates your database, and runs your custom hooks."
+---
+
+Rather than writing a separate webhook handler for each integration, you route everything through a single `processWebhook` call. Corsair inspects the headers and payload to identify which integration sent the event, verifies the signature, updates your database, and runs any hooks you've defined — all automatically.
+
+## Basic Setup
+
+Call `processWebhook` in your webhook route handler. Pass the Corsair instance, the incoming headers, and the parsed body:
+
+```ts title="webhook-handler.ts"
+import { processWebhook } from 'corsair';
+import { corsair } from './src/server/corsair';
+
+export async function handleWebhook(req: Request) {
+    const result = await processWebhook(
+        corsair,
+        Object.fromEntries(req.headers),
+        await req.json()
+    );
+
+    if (result.plugin) {
+        console.log(`Handled by ${result.plugin}.${result.action}`);
+    }
+
+    return result.response;
+}
+```
+
+Point all your integration webhooks at this single URL. Corsair does the routing.
+
+<Info>
+Most webhook providers do not guarantee delivery order or exactly-once delivery. If your application requires completely fresh data for a specific integration, consider supplementing webhooks with periodic API polling.
+</Info>
+
+## Automatic Routing
+
+When a webhook arrives, Corsair determines:
+
+1. **Which integration** it came from — Slack, Linear, GitHub, etc. — by inspecting headers and payload structure.
+2. **Which event type** it represents — a message was posted, an issue was created, a PR was merged.
+3. **Which tenant** it belongs to — in multi-tenant setups, via the `tenantId` query parameter.
+
+You don't write any routing logic. Register your webhook URL with the integration provider and Corsair handles the rest.
+
+## Out-of-Order Webhook Handling
+
+Webhook providers don't guarantee delivery order. You might receive an `updated` event for a record before you've ever seen the `created` event for it.
+
+Corsair handles this automatically:
+
+1. When an update arrives for an entity that doesn't exist in the database, Corsair detects the gap.
+2. It fetches the current state of that entity from the live API.
+3. It creates the record in your database.
+4. It then processes both the create and the update in the correct order.
+
+No webhooks are lost, and your data stays consistent even under out-of-order delivery.
+
+## Signature Verification
+
+Corsair verifies webhook signatures using the credentials stored for each integration. If the signature on an incoming request doesn't match, Corsair rejects it before any processing occurs. You don't need to implement signature verification yourself.
+
+<Warning>
+Don't skip signature verification in production. Unverified webhooks can be spoofed, leading to incorrect data in your database.
+</Warning>
+
+## Webhook Hooks
+
+Webhook hooks let you run custom logic every time a specific event type is processed. Define them under `webhookHooks` in your plugin configuration:
+
+```ts title="src/server/corsair.ts"
+import { slack } from '@corsair-dev/slack';
+
+slack({
+    authType: 'api_key',
+    credentials: { botToken: process.env.SLACK_BOT_TOKEN },
+    webhookHooks: {
+        messages: {
+            message: {
+                before: async (ctx, payload) => {
+                    console.log('Incoming message from:', payload.user);
+                    return { ctx, payload };
+                },
+                after: async (ctx, result) => {
+                    await analytics.track('message_received', {
+                        channel: result.channel,
+                    });
+                },
+            },
+        },
+    },
+})
+```
+
+### Before Hooks
+
+Before hooks run before Corsair processes the webhook payload. Use them to:
+
+- Validate or inspect the incoming payload
+- Log the raw event for debugging
+- Modify the payload before Corsair stores it
+- Skip processing by throwing an error (for example, to ignore bot messages)
+
+```ts
+webhookHooks: {
+    messages: {
+        message: {
+            before: async (ctx, payload) => {
+                // Discard messages from bots
+                if (payload.bot_id) {
+                    throw new Error('Ignoring bot message');
+                }
+                return { ctx, payload };
+            },
+        },
+    },
+}
+```
+
+### After Hooks
+
+After hooks run after Corsair has processed the webhook and updated the database. Use them to:
+
+- Trigger side effects like notifications or syncs
+- Update related records in your own tables
+- Send data to external services
+- Log successful processing
+
+```ts
+webhookHooks: {
+    channels: {
+        created: {
+            after: async (ctx, result) => {
+                await sendNotification({
+                    title: 'New Slack channel',
+                    body: `#${result.name} was created`,
+                });
+            },
+        },
+    },
+    reactions: {
+        added: {
+            after: async (ctx, result) => {
+                await analytics.track('reaction_added', {
+                    reaction: result.reaction,
+                    channel: result.channel,
+                });
+            },
+        },
+    },
+}
+```
+
+### Guaranteed Execution
+
+The key benefit of webhook hooks is that they **always run** when that webhook type is processed, regardless of where the event originated. This makes them the right place to put logic that must execute on every event — syncing to your own database, notifying assignees, updating metrics:
+
+```ts
+webhookHooks: {
+    issues: {
+        update: {
+            after: async (ctx, result) => {
+                // Runs every time a Linear issue is updated via webhook
+                await syncToYourDatabase(result);
+                await notifyAssignee(result);
+                await updateProjectMetrics(result);
+            },
+        },
+    },
+}
+```
+
+See [Hooks](/concepts/hooks) for the full hooks reference, including API call hooks and the context object.
+
+## Multi-Tenancy with Webhooks
+
+When `multiTenancy: true` is set, include a hashed tenant ID as a query parameter when you register your webhook URL with each integration provider:
+
+```
+https://your-app.com/api/webhook?tenantId=user_abc123
+```
+
+Corsair reads `tenantId` from the query string and automatically scopes the database writes to that user. You don't need any routing logic in your handler — `processWebhook` handles it.
+
+<Note>
+See [Multi-Tenancy](/concepts/multi-tenancy) for the full guide on per-user credential and data scoping.
+</Note>
